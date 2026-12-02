@@ -160,6 +160,13 @@ const isCurrent = (name) => {
                                     Partners
                                 </NavLink>
                                 <NavLink
+                                    v-if="isAdmin"
+                                    :href="href('schedules.index') ?? '#'"
+                                    :active="isCurrent('schedules.index')"
+                                >
+                                    Schedules
+                                </NavLink>
+                                <NavLink
                                     v-if="isStaff"
                                     :href="href('pickawinner.index') ?? '#'"
                                     :active="isCurrent('pickawinner.index')"
@@ -293,6 +300,7 @@ const isCurrent = (name) => {
                         <ResponsiveNavLink v-if="isStaff" :href="href('events.index') ?? '#'" :active="isCurrent('events.index')">Films</ResponsiveNavLink>
                         <ResponsiveNavLink v-if="isStaff" :href="href('films.index') ?? '#'" :active="isCurrent('films.index')">Websites</ResponsiveNavLink>
                         <ResponsiveNavLink v-if="isAdmin" :href="href('sponsorDashboard.index') ?? '#'" :active="isCurrent('sponsorDashboard.index')">Partners</ResponsiveNavLink>
+                        <ResponsiveNavLink v-if="isAdmin" :href="href('schedules.index') ?? '#'" :active="isCurrent('schedules.index')">Schedules</ResponsiveNavLink>
                         <ResponsiveNavLink v-if="isStaff" :href="href('pickawinner.index') ?? '#'" :active="isCurrent('pickawinner.index')" target="_blank">Pick a Winner</ResponsiveNavLink>
                     </div>
 

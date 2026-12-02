@@ -20,6 +20,7 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\SheetSyncController;
 use App\Http\Controllers\SignUpFormController;
 use App\Http\Controllers\SponsorDashboardController;
+use App\Http\Controllers\ScheduleDashboardController;
 use App\Http\Controllers\UsersController;
 use App\Http\Controllers\WordPressFeedController;
 use App\Http\Middleware\RoleMiddleware;
@@ -176,6 +177,13 @@ Route::middleware(['auth', RoleMiddleware::class.':admin'])->group(function () {
         Route::post('/sponsor-dashboard/groups/{group}/partners/order', [SponsorDashboardController::class, 'reorderPartners'])->whereNumber('group')->name('sponsorDashboard.partners.reorder');
         Route::post('/sponsor-dashboard/groups/{group}/partners/{index}', [SponsorDashboardController::class, 'updatePartner'])->whereNumber(['group', 'index'])->name('sponsorDashboard.partners.update');
         Route::delete('/sponsor-dashboard/groups/{group}/partners/{index}', [SponsorDashboardController::class, 'destroyPartner'])->whereNumber(['group', 'index'])->name('sponsorDashboard.partners.destroy');
+
+        // Schedules — the film site's own screening sessions, read and edited in
+        // place. Admin only; nothing about a session is stored in this app.
+        Route::get('/schedules', [ScheduleDashboardController::class, 'index'])->name('schedules.index');
+        Route::post('/schedules/sessions', [ScheduleDashboardController::class, 'store'])->name('schedules.store');
+        Route::post('/schedules/sessions/{session}', [ScheduleDashboardController::class, 'update'])->whereNumber('session')->name('schedules.update');
+        Route::delete('/schedules/sessions/{session}', [ScheduleDashboardController::class, 'destroy'])->whereNumber('session')->name('schedules.destroy');
 
         Route::get('/master-sheet/sync', [SheetSyncController::class, 'index'])->name('sheetSync.index');
         Route::post('/master-sheet/sync/tabs', [SheetSyncController::class, 'tabs'])->name('sheetSync.tabs');

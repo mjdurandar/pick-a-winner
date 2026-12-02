@@ -158,4 +158,33 @@ class FilmSites
             $site['app_password'],
         );
     }
+
+    /**
+     * The screening schedule for one site.
+     *
+     * Always the real site: the mock driver only stands in for partners, and a
+     * schedule invented locally would be worse than a screen that says the site
+     * is not connected.
+     *
+     * @throws RuntimeException when the key names no site, or one without credentials
+     */
+    public function schedules(string $key): WordPressScheduleService
+    {
+        $site = config("services.wordpress.sites.{$key}");
+
+        if (! is_array($site)) {
+            throw new RuntimeException("'{$key}' is not a film site this app knows about.");
+        }
+
+        if (blank($site['url'] ?? null) || blank($site['user'] ?? null) || blank($site['app_password'] ?? null)) {
+            $env = strtoupper($key);
+
+            throw new RuntimeException(
+                "No WordPress credentials configured for {$this->label($key)}. Set WP_{$env}_URL, "
+                ."WP_{$env}_USER and WP_{$env}_APP_PASSWORD."
+            );
+        }
+
+        return new WordPressScheduleService($site['url'], $site['user'], $site['app_password']);
+    }
 }
