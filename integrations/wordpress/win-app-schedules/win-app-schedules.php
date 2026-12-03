@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Win App Schedules
  * Description: Lets the Win App read and edit this site's screening sessions over the REST API. Exposes the session's schedule fields (date, time, venue, ticket link, button) and nothing else.
- * Version:     0.1.0
+ * Version:     0.1.1
  * Author:      Fence
  */
 
@@ -47,6 +47,12 @@ const WIN_APP_SCHEDULES_FIELDS = [
     'hosted_by',
 ];
 
+/** Readable, never writable: the Win App has no business changing these. */
+const WIN_APP_SCHEDULES_READ_ONLY = ['hosted_by'];
+
+/** Returned by win_app_schedules_clean() for a value that must not be stored. */
+const WIN_APP_SCHEDULES_SKIP = "\0win-app-skip";
+
 /**
  * Every ACF field on a session, keyed by the meta name it is stored under.
  *
@@ -89,9 +95,77 @@ function win_app_schedules_field_map(): array
     return $map;
 }
 
+/**
+ * Make one incoming value safe to store, by what the field is.
+ *
+ * The caller is already an authenticated editor, but these values end up on a
+ * public page, so nothing is stored as it arrived: text loses its markup, a
+ * link must be http(s), a date must be a date, a choice must be one the field
+ * offers. A value that fails comes back empty, or as the skip marker when
+ * blanking the field would be worse than leaving it alone.
+ */
+function win_app_schedules_clean(int $post_id, string $name, $value)
+{
+    if (is_array($value) || is_object($value)) {
+        return WIN_APP_SCHEDULES_SKIP;
+    }
+
+    $map = win_app_schedules_field_map();
+
+    switch ($name) {
+        case 'tbc':
+            return empty($value) ? 0 : 1;
+
+        case 'action_link':
+        case 'facebook_link':
+            return esc_url_raw(trim((string) $value), ['http', 'https']);
+
+        case 'date_time_start_utc':
+        case 'date_time_end_utc':
+            $v = trim((string) $value);
+            return preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/', $v) ? $v : '';
+
+        case 'latitude':
+        case 'longitude':
+            if ($value === '' || $value === null || ! is_numeric($value)) {
+                return '';
+            }
+            $n = (float) $value;
+            $max = $name === 'latitude' ? 90 : 180;
+            return ($n >= -$max && $n <= $max) ? (string) $n : '';
+
+        case 'date_time_zone':
+        case 'kind':
+        case 'status':
+            $v = sanitize_text_field((string) $value);
+            if ($v === '') {
+                return '';
+            }
+            $choices = $map[$name]['field']['choices'] ?? null;
+            if (is_array($choices) && ! array_key_exists($v, $choices)) {
+                // Not on the list. Only acceptable as the value already stored
+                // (an old record re-saved untouched); anything else is refused.
+                return (string) get_post_meta($post_id, $name, true) === $v ? $v : WIN_APP_SCHEDULES_SKIP;
+            }
+            return $v;
+
+        default:
+            return sanitize_text_field((string) $value);
+    }
+}
+
 /** Write one allowlisted field the way ACF itself would store it. */
 function win_app_schedules_write(int $post_id, string $name, $value): void
 {
+    if (in_array($name, WIN_APP_SCHEDULES_READ_ONLY, true)) {
+        return;
+    }
+
+    $value = win_app_schedules_clean($post_id, $name, $value);
+    if ($value === WIN_APP_SCHEDULES_SKIP) {
+        return;
+    }
+
     $map = win_app_schedules_field_map();
     $known = $map[$name] ?? null;
 
@@ -103,7 +177,7 @@ function win_app_schedules_write(int $post_id, string $name, $value): void
     // A field inside a group, or one ACF cannot place: store the value and its
     // field reference under the flattened name, exactly as ACF does for a
     // group's sub field, so the theme reads it back unchanged.
-    update_post_meta($post_id, $name, $value);
+    update_post_meta($post_id, $name, is_string($value) ? wp_slash($value) : $value);
     if ($known) {
         update_post_meta($post_id, '_'.$name, $known['key']);
     }
@@ -144,7 +218,10 @@ add_action('rest_api_init', function () {
         'schema' => [
             'description' => 'The session schedule fields the Win App reads and writes.',
             'type' => 'object',
-            'context' => ['view', 'edit'],
+            // Edit context only: WordPress then leaves the field out of every
+            // anonymous response, and shows it only to someone who may edit
+            // the session.
+            'context' => ['edit'],
         ],
     ]);
 
@@ -154,7 +231,8 @@ add_action('rest_api_init', function () {
     register_rest_route('win-app/v1', '/session-fields', [
         'methods' => 'GET',
         'permission_callback' => function () {
-            return current_user_can('edit_posts');
+            $type = get_post_type_object(WIN_APP_SCHEDULES_POST_TYPE);
+            return $type && current_user_can($type->cap->edit_others_posts);
         },
         'callback' => function () {
             $map = win_app_schedules_field_map();
@@ -171,7 +249,7 @@ add_action('rest_api_init', function () {
                 ] : null;
             }
             return [
-                'version' => '0.1.0',
+                'version' => '0.1.1',
                 'fields' => $out,
             ];
         },

@@ -134,12 +134,15 @@ class ScheduleDashboardController extends Controller
             'date' => ['nullable', 'required_unless:tbc,true', 'date_format:Y-m-d'],
             'start' => ['nullable', 'required_unless:tbc,true', 'date_format:H:i'],
             'end' => ['nullable', 'date_format:H:i'],
-            'time_zone' => ['nullable', 'string', 'max:100'],
+            // Keys the film site defines (America/New_York, buy-tickets). The
+            // site itself refuses one it does not offer; this only keeps
+            // anything that is not shaped like a key from being sent at all.
+            'time_zone' => ['nullable', 'string', 'max:100', 'regex:/^[A-Za-z0-9_\/+\-. ]+$/'],
             'time_zone_manual' => ['nullable', 'string', 'max:100'],
             'ticket_link' => ['nullable', 'url:http,https', 'max:2000'],
             'facebook_link' => ['nullable', 'url:http,https', 'max:2000'],
-            'kind' => ['nullable', 'string', 'max:100'],
-            'button' => ['nullable', 'string', 'max:100'],
+            'kind' => ['nullable', 'string', 'max:100', 'regex:/^[a-z0-9_\-]+$/'],
+            'button' => ['nullable', 'string', 'max:100', 'regex:/^[a-z0-9_\-]+$/'],
             'latitude' => ['nullable', 'numeric', 'between:-90,90'],
             'longitude' => ['nullable', 'numeric', 'between:-180,180'],
         ], [
@@ -148,6 +151,20 @@ class ScheduleDashboardController extends Controller
             'ticket_link.url' => 'The ticket link has to be a full web address, starting https://',
             'facebook_link.url' => 'The Facebook link has to be a full web address, starting https://',
         ]);
+
+        // These land on a public page. Plain text only, whatever was typed or
+        // pasted; the film site strips markup again on its side.
+        foreach (['title', 'location', 'venue', 'time_zone_manual'] as $field) {
+            if (isset($data[$field])) {
+                $data[$field] = trim(preg_replace('/\s+/', ' ', strip_tags((string) $data[$field])));
+            }
+        }
+
+        if ($data['title'] === '' || $data['location'] === '') {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                $data['location'] === '' ? 'location' : 'title' => 'This has to contain some plain text.',
+            ]);
+        }
 
         if ($data['tbc']) {
             // A show to be confirmed carries no date, so an old one cannot linger.
