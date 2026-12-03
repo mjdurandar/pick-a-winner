@@ -276,10 +276,22 @@ class WordPressScheduleService
             'kind_label' => is_array($f['kind'] ?? null) ? ($f['kind']['label'] ?? null) : null,
             'button' => $f ? $pick($f['status'] ?? null, 'key') : null,
             'button_label' => is_array($f['status'] ?? null) ? ($f['status']['label'] ?? null) : null,
-            // Rounded: stored as floats, they read back as -27.469799999999999.
-            'latitude' => isset($f['latitude']) && $f['latitude'] !== '' ? round((float) $f['latitude'], 7) : null,
-            'longitude' => isset($f['longitude']) && $f['longitude'] !== '' ? round((float) $f['longitude'], 7) : null,
+            // As text, to seven places: a float goes out as -27.469799999999999
+            // on a server whose JSON precision is not the default.
+            'latitude' => self::coordinate($f['latitude'] ?? null),
+            'longitude' => self::coordinate($f['longitude'] ?? null),
         ];
+    }
+
+    private static function coordinate($value): ?string
+    {
+        if ($value === null || $value === '' || ! is_numeric($value)) {
+            return null;
+        }
+
+        $text = rtrim(rtrim(number_format((float) $value, 7, '.', ''), '0'), '.');
+
+        return $text === '-0' ? '0' : $text;
     }
 
     private function endpoint(string $path): string
