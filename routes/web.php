@@ -147,6 +147,14 @@ Route::middleware(['auth', RoleMiddleware::class.':admin'])->group(function () {
     // MASTER SHEET SYNC — admin *and* the named owner account. See
     // EnsureMasterSheetAccess: this screen holds the Google connection and can
     // delete locations, so it is not open to every admin.
+    // Schedules — the film site's own screening sessions, read and edited in
+    // place; nothing about a session is stored in this app. For every admin,
+    // not only the master sheet owner: the bookings team adds the shows.
+    Route::get('/schedules', [ScheduleDashboardController::class, 'index'])->name('schedules.index');
+    Route::post('/schedules/sessions', [ScheduleDashboardController::class, 'store'])->name('schedules.store');
+    Route::post('/schedules/sessions/{session}', [ScheduleDashboardController::class, 'update'])->whereNumber('session')->name('schedules.update');
+    Route::delete('/schedules/sessions/{session}', [ScheduleDashboardController::class, 'destroy'])->whereNumber('session')->name('schedules.destroy');
+
     Route::middleware(\App\Http\Middleware\EnsureMasterSheetAccess::class)->group(function () {
         // GOOGLE ACCOUNT (master sheet sync reads the shared spreadsheet as this account)
         Route::get('/integrations/google/connect', [GoogleIntegrationController::class, 'redirect'])->name('google.integration.connect');
@@ -177,13 +185,6 @@ Route::middleware(['auth', RoleMiddleware::class.':admin'])->group(function () {
         Route::post('/sponsor-dashboard/groups/{group}/partners/order', [SponsorDashboardController::class, 'reorderPartners'])->whereNumber('group')->name('sponsorDashboard.partners.reorder');
         Route::post('/sponsor-dashboard/groups/{group}/partners/{index}', [SponsorDashboardController::class, 'updatePartner'])->whereNumber(['group', 'index'])->name('sponsorDashboard.partners.update');
         Route::delete('/sponsor-dashboard/groups/{group}/partners/{index}', [SponsorDashboardController::class, 'destroyPartner'])->whereNumber(['group', 'index'])->name('sponsorDashboard.partners.destroy');
-
-        // Schedules — the film site's own screening sessions, read and edited in
-        // place. Admin only; nothing about a session is stored in this app.
-        Route::get('/schedules', [ScheduleDashboardController::class, 'index'])->name('schedules.index');
-        Route::post('/schedules/sessions', [ScheduleDashboardController::class, 'store'])->name('schedules.store');
-        Route::post('/schedules/sessions/{session}', [ScheduleDashboardController::class, 'update'])->whereNumber('session')->name('schedules.update');
-        Route::delete('/schedules/sessions/{session}', [ScheduleDashboardController::class, 'destroy'])->whereNumber('session')->name('schedules.destroy');
 
         Route::get('/master-sheet/sync', [SheetSyncController::class, 'index'])->name('sheetSync.index');
         Route::post('/master-sheet/sync/tabs', [SheetSyncController::class, 'tabs'])->name('sheetSync.tabs');
