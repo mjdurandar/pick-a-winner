@@ -111,7 +111,12 @@ class HandleInertiaRequests extends Middleware
                 return Inertia::location(route('login'));
             }
 
-            return redirect()->route('login');
+            // A link opened while signed out: remember it, so signing in lands
+            // on that page rather than the dashboard. Only for a page someone
+            // actually asked for, which is what guest() checks (a GET that is
+            // not a background request); the login screen decides whether the
+            // remembered page is one this person may open.
+            return redirect()->guest(route('login'));
         }
 
         return parent::handle($request, $next);
