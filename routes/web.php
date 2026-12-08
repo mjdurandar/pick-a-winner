@@ -154,6 +154,9 @@ Route::middleware(['auth', RoleMiddleware::class.':admin'])->group(function () {
     Route::post('/schedules/sessions', [ScheduleDashboardController::class, 'store'])->name('schedules.store');
     Route::post('/schedules/sessions/{session}', [ScheduleDashboardController::class, 'update'])->whereNumber('session')->name('schedules.update');
     Route::delete('/schedules/sessions/{session}', [ScheduleDashboardController::class, 'destroy'])->whereNumber('session')->name('schedules.destroy');
+    Route::get('/schedules/media', [ScheduleDashboardController::class, 'media'])->name('schedules.media');
+    Route::post('/schedules/media', [ScheduleDashboardController::class, 'upload'])->middleware('throttle:30,1')->name('schedules.media.upload');
+    Route::get('/schedules/geocode', [ScheduleDashboardController::class, 'geocode'])->middleware('throttle:30,1')->name('schedules.geocode');
 
     Route::middleware(\App\Http\Middleware\EnsureMasterSheetAccess::class)->group(function () {
         // GOOGLE ACCOUNT (master sheet sync reads the shared spreadsheet as this account)

@@ -2,6 +2,7 @@
 
 namespace App\Services\WordPress;
 
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
@@ -32,8 +33,11 @@ class WordPressScheduleService
     public const WRITABLE_FIELDS = [
         'location', 'venue', 'tbc', 'date_time_start_utc', 'date_time_end_utc',
         'date_time_zone', 'date_time_zone_manual', 'action_link', 'facebook_link',
-        'kind', 'status', 'latitude', 'longitude',
+        'kind', 'status', 'latitude', 'longitude', 'hosted_by',
     ];
+
+    /** Picked from in the host logo chooser; WordPress itself caps a page at 100. */
+    private const MEDIA_PAGE_SIZE = 30;
 
     private const PAGE_SIZE = 100;
 
@@ -58,6 +62,108 @@ class WordPressScheduleService
         $response = $this->request()->get($this->endpoint('/win-app/v1/session-fields'));
 
         return $this->writable = $response->successful() && is_array($response->json('fields'));
+    }
+
+    /**
+     * Whether the site's plugin lets the host logo be changed (0.2.0 and
+     * later). Older copies list the field as readable only, and would quietly
+     * ignore a new logo, so the screen does not offer one.
+     *
+     * @param  array<string, mixed>  $fields  from fieldDefinitions()
+     */
+    public static function logoWritable(array $fields): bool
+    {
+        return is_array($fields['hosted_by'] ?? null)
+            && array_key_exists('read_only', $fields['hosted_by'])
+            && $fields['hosted_by']['read_only'] === false;
+    }
+
+    public function assertLogoWritable(): void
+    {
+        $this->assertWritable();
+
+        if (! self::logoWritable($this->fieldDefinitions())) {
+            throw new RuntimeException(
+                'The Win App Schedules plugin on this film site is too old to change host logos. '
+                .'Update it to 0.2.0 or later (integrations/wordpress/win-app-schedules.zip). Nothing was uploaded.'
+            );
+        }
+    }
+
+    /**
+     * Images in the site's media library, newest first, for the host logo chooser.
+     *
+     * @return array{items: array<int, array<string, mixed>>, page: int, pages: int, total: int}
+     */
+    public function media(?string $search = null, int $page = 1): array
+    {
+        $response = $this->request()->get($this->endpoint('/wp/v2/media'), array_filter([
+            'media_type' => 'image',
+            'per_page' => self::MEDIA_PAGE_SIZE,
+            'page' => max(1, $page),
+            'search' => $search ?: null,
+            'orderby' => 'date',
+            'order' => 'desc',
+            '_fields' => 'id,title,source_url,mime_type,media_details,alt_text',
+        ]));
+
+        // WordPress answers a page past the end with 400 rest_post_invalid_page_number.
+        if ($response->status() === 400 && $response->json('code') === 'rest_post_invalid_page_number') {
+            return ['items' => [], 'page' => $page, 'pages' => $page - 1, 'total' => 0];
+        }
+
+        if ($response->failed()) {
+            throw new RuntimeException($this->reason($response->json(), $response->status()));
+        }
+
+        return [
+            'items' => array_map(fn (array $m) => self::mediaItem($m), $response->json() ?? []),
+            'page' => max(1, $page),
+            'pages' => (int) $response->header('X-WP-TotalPages'),
+            'total' => (int) $response->header('X-WP-Total'),
+        ];
+    }
+
+    /**
+     * Put one image into the site's media library and return it.
+     *
+     * The file goes straight through: the app keeps no copy (PHP removes the
+     * upload's temporary file when the request ends). WordPress checks the
+     * type again and makes its own sizes.
+     *
+     * @return array<string, mixed>
+     */
+    public function uploadMedia(string $path, string $filename, string $mime): array
+    {
+        $this->assertLogoWritable();
+
+        $response = $this->request(120, retry: false)
+            ->withHeaders(['Content-Disposition' => 'attachment; filename="'.addcslashes($filename, '"\\').'"'])
+            ->withBody((string) file_get_contents($path), $mime)
+            ->post($this->endpoint('/wp/v2/media'));
+
+        if ($response->failed()) {
+            throw new RuntimeException($this->reason($response->json(), $response->status()));
+        }
+
+        return self::mediaItem($response->json() ?? []);
+    }
+
+    /** @return array<string, mixed> */
+    private static function mediaItem(array $m): array
+    {
+        $sizes = $m['media_details']['sizes'] ?? [];
+        $url = (string) ($m['source_url'] ?? '');
+
+        return [
+            'id' => (int) ($m['id'] ?? 0),
+            'title' => html_entity_decode((string) ($m['title']['rendered'] ?? $m['title']['raw'] ?? ''), ENT_QUOTES),
+            'url' => $sizes['medium']['source_url'] ?? $url,
+            'thumb' => $sizes['thumbnail']['source_url'] ?? $sizes['medium']['source_url'] ?? $url,
+            'full' => $url,
+            'width' => (int) ($m['media_details']['width'] ?? 0),
+            'height' => (int) ($m['media_details']['height'] ?? 0),
+        ];
     }
 
     public function assertWritable(): void
@@ -226,7 +332,10 @@ class WordPressScheduleService
                 'status' => (string) ($v['button'] ?? ''),
                 'latitude' => isset($v['latitude']) ? (string) $v['latitude'] : '',
                 'longitude' => isset($v['longitude']) ? (string) $v['longitude'] : '',
-            ],
+            ]
+            // Only when the form carried it: a form without the logo chooser
+            // (an older plugin) must leave the stored logo alone, not clear it.
+            + (array_key_exists('hosted_by', $v) ? ['hosted_by' => $v['hosted_by'] ? (string) (int) $v['hosted_by'] : ''] : []),
         ], fn ($x) => $x !== null);
     }
 
@@ -280,6 +389,14 @@ class WordPressScheduleService
             // on a server whose JSON precision is not the default.
             'latitude' => self::coordinate($f['latitude'] ?? null),
             'longitude' => self::coordinate($f['longitude'] ?? null),
+            // The plugin gives the attachment id and a picture of it; the
+            // theme's feed gives the whole image.
+            'hosted_by' => is_array($f['hosted_by'] ?? null)
+                ? ((int) ($f['hosted_by']['ID'] ?? $f['hosted_by']['id'] ?? 0) ?: null)
+                : ((int) ($f['hosted_by'] ?? 0) ?: null),
+            'hosted_by_url' => is_array($f['hosted_by'] ?? null)
+                ? ($f['hosted_by']['sizes']['medium'] ?? $f['hosted_by']['url'] ?? null)
+                : ($f['hosted_by_url'] ?? null),
         ];
     }
 
@@ -299,9 +416,40 @@ class WordPressScheduleService
         return rtrim($this->siteUrl, '/').'/wp-json'.$path;
     }
 
-    private function request(int $timeout = 40): PendingRequest
+    /**
+     * WP Engine sometimes stalls or refuses a connection before anything is
+     * sent, so a request is tried up to four times. A read is retried on any
+     * connection failure. A write only when it provably never left (see
+     * neverSent()), since a write that timed out after it was sent may still
+     * have landed (a duplicate show).
+     */
+    private function request(int $timeout = 40, bool $retry = true): PendingRequest
     {
-        return Http::withBasicAuth($this->user, $this->appPassword)->acceptJson()->timeout($timeout);
+        return Http::withBasicAuth($this->user, $this->appPassword)
+            ->acceptJson()
+            ->connectTimeout(12)
+            ->timeout($timeout)
+            ->retry(4, 1000, fn ($e) => $e instanceof ConnectionException && ($retry || self::neverSent($e)), throw: false);
+    }
+
+    /**
+     * Whether a failed request stopped before the connection was ready: it
+     * could not connect, or the handshake never finished, so no part of the
+     * request reached the site.
+     */
+    private static function neverSent(ConnectionException $e): bool
+    {
+        if (str_contains($e->getMessage(), 'cURL error 7:')) {
+            return true;
+        }
+
+        $cause = $e->getPrevious();
+        $stats = $cause instanceof \GuzzleHttp\Exception\ConnectException ? $cause->getHandlerContext() : [];
+
+        // pretransfer_time is when curl was ready to send; zero means it never was.
+        return isset($stats['pretransfer_time'])
+            && (float) $stats['pretransfer_time'] === 0.0
+            && (float) ($stats['size_upload'] ?? 0) === 0.0;
     }
 
     /** @return array<string, mixed> */
@@ -340,7 +488,7 @@ class WordPressScheduleService
     /** @return array<string, mixed> */
     private function send(string $method, string $path, array $body): array
     {
-        $response = $this->request(60)->{$method}($this->endpoint($path), $body);
+        $response = $this->request(60, retry: false)->{$method}($this->endpoint($path), $body);
 
         if ($response->failed()) {
             throw new RuntimeException($this->reason($response->json(), $response->status()));

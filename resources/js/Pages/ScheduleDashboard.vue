@@ -3,6 +3,7 @@ import { ref, computed, watch, onUnmounted } from 'vue';
 import { Head, router, usePage, useForm } from '@inertiajs/vue3';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import Modal from '@/Components/Modal.vue';
+import MapPinPicker from '@/Components/MapPinPicker.vue';
 import Swal from 'sweetalert2';
 
 /**
@@ -177,7 +178,148 @@ const form = useForm({
     button: '',
     latitude: '',
     longitude: '',
+    hosted_by: null,
 });
+
+// -- host logo --------------------------------------------------------------------
+//
+// The logo lives in the film site's media library, never here: an upload goes
+// straight on to WordPress, and the session stores only which image it is.
+
+// Plugin 0.2.0 and later. An older copy shows the logo but would ignore a new one.
+const logoWritable = computed(() => props.fields?.hosted_by?.read_only === false);
+const logoUrl = ref(null);
+const logoBusy = ref(false);
+const logoError = ref('');
+const logoInput = ref(null);
+
+function errorText(e, fallback) {
+    const data = e?.response?.data;
+    return data?.errors ? Object.values(data.errors).flat()[0] : data?.message || fallback;
+}
+
+async function uploadLogo(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    logoBusy.value = true;
+    logoError.value = '';
+    try {
+        const body = new FormData();
+        body.append('file', file);
+        const { data } = await window.axios.post(r('schedules.media.upload'), body);
+        form.hosted_by = data.id;
+        logoUrl.value = data.url;
+        library.items = [data, ...library.items.filter((m) => m.id !== data.id)];
+    } catch (e) {
+        logoError.value = errorText(e, 'The logo could not be uploaded.');
+    } finally {
+        logoBusy.value = false;
+    }
+}
+
+function removeLogo() {
+    form.hosted_by = null;
+    logoUrl.value = null;
+}
+
+// The site's media library, a page at a time.
+const library = ref({ open: false, items: [], page: 0, pages: 0, search: '', loading: false, error: '' }).value;
+
+async function loadLibrary(reset = false) {
+    if (library.loading) return;
+    library.loading = true;
+    library.error = '';
+    try {
+        const page = reset ? 1 : library.page + 1;
+        const { data } = await window.axios.get(r('schedules.media', { search: library.search || undefined, page }));
+        library.items = reset ? data.items : [...library.items, ...data.items];
+        library.page = data.page;
+        library.pages = data.pages;
+    } catch (e) {
+        library.error = errorText(e, 'The media library could not be read.');
+    } finally {
+        library.loading = false;
+    }
+}
+
+function toggleLibrary() {
+    library.open = !library.open;
+    if (library.open && !library.items.length) loadLibrary(true);
+}
+
+let librarySearchTimer = null;
+function searchLibrary() {
+    clearTimeout(librarySearchTimer);
+    librarySearchTimer = setTimeout(() => loadLibrary(true), 350);
+}
+
+function chooseLogo(m) {
+    form.hosted_by = m.id;
+    logoUrl.value = m.url;
+    library.open = false;
+}
+
+// -- map pin ------------------------------------------------------------------------
+//
+// The film site's schedule map puts each session at these coordinates.
+
+const place = ref({ busy: false, error: '', results: [] }).value;
+
+const placeQuery = computed(() => [form.venue, form.location, termName('region', Number(form.region))]
+    .map((x) => (x ?? '').toString().trim())
+    .filter(Boolean)
+    .join(', '));
+
+async function findPlace() {
+    if (!placeQuery.value) {
+        place.error = 'Type the town (and venue) first.';
+        return;
+    }
+    place.busy = true;
+    place.error = '';
+    place.results = [];
+    try {
+        let { data } = await window.axios.get(route('schedules.geocode', { q: placeQuery.value }));
+        // A venue the map does not know: fall back to the town.
+        if (!data.results.length && form.venue) {
+            const town = [form.location, termName('region', Number(form.region))].filter(Boolean).join(', ');
+            ({ data } = await window.axios.get(route('schedules.geocode', { q: town })));
+            if (data.results.length) place.error = 'The venue is not on the map, so these are for the town. Click the map to place the pin on the venue.';
+        }
+        if (!data.results.length) {
+            place.error = 'Nothing found. Click the spot on the map instead.';
+        } else if (data.results.length === 1) {
+            pickPlace(data.results[0]);
+        } else {
+            place.results = data.results;
+        }
+    } catch (e) {
+        place.error = errorText(e, 'The map search did not answer. Click the spot on the map instead.');
+    } finally {
+        place.busy = false;
+    }
+}
+
+function pickPlace(p) {
+    form.latitude = p.latitude;
+    form.longitude = p.longitude;
+    place.results = [];
+}
+
+function clearPin() {
+    form.latitude = '';
+    form.longitude = '';
+}
+
+function resetExtras(s = null) {
+    logoUrl.value = s?.hosted_by_url ?? null;
+    logoError.value = '';
+    library.open = false;
+    place.error = '';
+    place.results = [];
+}
 
 function openNew() {
     editing.value = null;
@@ -188,6 +330,7 @@ function openNew() {
     form.region = region.value || '';
     form.season = season.value || '';
     form.published = true;
+    resetExtras();
     showForm.value = true;
 }
 
@@ -215,7 +358,9 @@ function openEdit(s) {
         button: s.button ?? '',
         latitude: s.latitude ?? '',
         longitude: s.longitude ?? '',
+        hosted_by: s.hosted_by ?? null,
     });
+    resetExtras(s);
     showForm.value = true;
 }
 
@@ -228,8 +373,11 @@ watch(() => [form.location, form.season], () => {
 });
 
 function save() {
-    const payload = (data) => ({
+    const payload = ({ hosted_by, ...data }) => ({
         ...data,
+        // Sent only where the site can take it, so an older plugin's sessions
+        // keep their logo rather than having it cleared.
+        ...(logoWritable.value ? { hosted_by: hosted_by || null } : {}),
         region: data.region || null,
         season: data.season || null,
         area: data.area || null,
@@ -567,11 +715,12 @@ async function trash() {
                         </select>
                     </label>
                     <label class="block">
-                        <span class="mb-1 block text-xs font-bold text-gray-600">Kind of show</span>
+                        <span class="mb-1 block text-xs font-bold text-gray-600">Kind of show{{ form.published ? ' *' : '' }}</span>
                         <select v-model="form.kind" class="h-10 w-full rounded-lg border-gray-200 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]">
                             <option value="">Not set</option>
                             <option v-for="k in withCurrent(kinds, form.kind)" :key="k.value" :value="k.value">{{ k.label }}</option>
                         </select>
+                        <span v-if="form.errors.kind" class="mt-1 block text-xs text-red-600">{{ form.errors.kind }}</span>
                     </label>
                     <label class="block sm:col-span-2">
                         <span class="mb-1 block text-xs font-bold text-gray-600">Ticket / booking link</span>
@@ -585,15 +734,96 @@ async function trash() {
                     </label>
                 </div>
 
-                <details class="rounded-xl border border-gray-200 px-4 py-3">
-                    <summary class="cursor-pointer text-sm font-semibold text-gray-700">Title, map pin and visibility</summary>
+                <!-- Host logo -->
+                <div class="rounded-xl border border-gray-200 p-4">
+                    <div class="flex flex-wrap items-start gap-4">
+                        <div class="flex h-20 w-32 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-dashed border-gray-300 bg-gray-50">
+                            <img v-if="logoUrl" :src="logoUrl" alt="Host logo" class="max-h-full max-w-full object-contain" />
+                            <span v-else class="px-2 text-center text-xs text-gray-400">{{ form.hosted_by ? 'Logo chosen' : 'No logo' }}</span>
+                        </div>
+                        <div class="min-w-0 flex-1">
+                            <p class="text-sm font-semibold text-gray-800">Hosted by (logo)</p>
+                            <template v-if="logoWritable">
+                                <p class="mt-0.5 text-xs text-gray-500">Saved in the film site's WordPress media library, not in this app.</p>
+                                <div class="mt-2 flex flex-wrap gap-2">
+                                    <input ref="logoInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp" class="hidden" @change="uploadLogo" />
+                                    <button
+                                        type="button" :disabled="logoBusy" @click="logoInput?.click()"
+                                        class="h-9 rounded-lg border border-gray-200 px-3 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                                    >{{ logoBusy ? 'Uploading…' : 'Upload a logo' }}</button>
+                                    <button
+                                        type="button" @click="toggleLibrary"
+                                        class="h-9 rounded-lg border border-gray-200 px-3 text-sm font-semibold text-gray-700 hover:bg-gray-50"
+                                    >{{ library.open ? 'Close media library' : 'Choose from media library' }}</button>
+                                    <button
+                                        v-if="form.hosted_by" type="button" @click="removeLogo"
+                                        class="h-9 rounded-lg px-3 text-sm font-semibold text-red-600 hover:bg-red-50"
+                                    >Remove logo</button>
+                                </div>
+                                <p v-if="logoError" class="mt-2 text-xs text-red-600">{{ logoError }}</p>
+                                <p v-if="form.errors.hosted_by" class="mt-2 text-xs text-red-600">{{ form.errors.hosted_by }}</p>
+                            </template>
+                            <p v-else class="mt-0.5 text-xs text-gray-500">
+                                The plugin on this film site is too old to change logos here. Update it to 0.2.0, or change the logo in WordPress.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div v-if="library.open" class="mt-4 border-t border-gray-100 pt-4">
+                        <input
+                            v-model="library.search" @input="searchLibrary" type="search" placeholder="Search the media library"
+                            class="h-9 w-full rounded-lg border-gray-200 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]"
+                        />
+                        <p v-if="library.error" class="mt-2 text-xs text-red-600">{{ library.error }}</p>
+                        <div class="mt-3 grid max-h-72 grid-cols-3 gap-2 overflow-y-auto sm:grid-cols-5">
+                            <button
+                                v-for="m in library.items" :key="m.id" type="button" @click="chooseLogo(m)" :title="m.title"
+                                class="flex aspect-square items-center justify-center overflow-hidden rounded-lg border bg-gray-50 p-1 hover:border-[#16C3D9]"
+                                :class="form.hosted_by === m.id ? 'border-[#16C3D9] ring-2 ring-[#16C3D9]' : 'border-gray-200'"
+                            >
+                                <img :src="m.thumb" :alt="m.title" loading="lazy" class="h-full w-full object-contain" />
+                            </button>
+                        </div>
+                        <p v-if="!library.loading && !library.items.length && !library.error" class="mt-2 text-xs text-gray-500">No images found.</p>
+                        <div class="mt-3 flex items-center gap-3">
+                            <button
+                                v-if="library.page < library.pages" type="button" :disabled="library.loading" @click="loadLibrary()"
+                                class="h-9 rounded-lg border border-gray-200 px-3 text-sm font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                            >Load more</button>
+                            <span v-if="library.loading" class="text-xs text-gray-500">Loading…</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Map pin -->
+                <div class="rounded-xl border border-gray-200 p-4">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <div class="min-w-0 flex-1">
+                            <p class="text-sm font-semibold text-gray-800">Map pin</p>
+                            <p class="text-xs text-gray-500">Where this show sits on the film site's schedule map. Find the venue, or click the spot.</p>
+                        </div>
+                        <button
+                            type="button" :disabled="place.busy" @click="findPlace"
+                            class="h-9 rounded-lg bg-gray-900 px-3 text-sm font-semibold text-white hover:bg-gray-700 disabled:opacity-50"
+                        >{{ place.busy ? 'Searching…' : 'Find on map' }}</button>
+                        <button
+                            v-if="form.latitude || form.longitude" type="button" @click="clearPin"
+                            class="h-9 rounded-lg px-3 text-sm font-semibold text-red-600 hover:bg-red-50"
+                        >Remove pin</button>
+                    </div>
+                    <p v-if="placeQuery" class="mt-1 text-xs text-gray-400">Searches for: {{ placeQuery }}</p>
+                    <p v-if="place.error" class="mt-2 text-xs text-amber-700">{{ place.error }}</p>
+                    <ul v-if="place.results.length" class="mt-2 divide-y divide-gray-100 rounded-lg border border-gray-200">
+                        <li v-for="(p, i) in place.results" :key="i">
+                            <button type="button" @click="pickPlace(p)" class="block w-full px-3 py-2 text-left text-xs text-gray-700 hover:bg-[#ECFAFD]">
+                                {{ p.label }}
+                            </button>
+                        </li>
+                    </ul>
+                    <div class="mt-3">
+                        <MapPinPicker :latitude="form.latitude" :longitude="form.longitude" @pick="pickPlace" />
+                    </div>
                     <div class="mt-3 grid gap-4 sm:grid-cols-2">
-                        <label class="block sm:col-span-2">
-                            <span class="mb-1 block text-xs font-bold text-gray-600">Title in WordPress *</span>
-                            <input v-model="form.title" @input="titleTouched = true" type="text" class="h-10 w-full rounded-lg border-gray-200 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]" />
-                            <span class="mt-1 block text-xs text-gray-500">The site names sessions "Town - Season". Filled in for you.</span>
-                            <span v-if="form.errors.title" class="mt-1 block text-xs text-red-600">{{ form.errors.title }}</span>
-                        </label>
                         <label class="block">
                             <span class="mb-1 block text-xs font-bold text-gray-600">Latitude</span>
                             <input v-model="form.latitude" type="text" inputmode="decimal" placeholder="-27.47" class="h-10 w-full rounded-lg border-gray-200 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]" />
@@ -603,6 +833,18 @@ async function trash() {
                             <span class="mb-1 block text-xs font-bold text-gray-600">Longitude</span>
                             <input v-model="form.longitude" type="text" inputmode="decimal" placeholder="153.02" class="h-10 w-full rounded-lg border-gray-200 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]" />
                             <span v-if="form.errors.longitude" class="mt-1 block text-xs text-red-600">{{ form.errors.longitude }}</span>
+                        </label>
+                    </div>
+                </div>
+
+                <details class="rounded-xl border border-gray-200 px-4 py-3">
+                    <summary class="cursor-pointer text-sm font-semibold text-gray-700">Title and visibility</summary>
+                    <div class="mt-3 grid gap-4 sm:grid-cols-2">
+                        <label class="block sm:col-span-2">
+                            <span class="mb-1 block text-xs font-bold text-gray-600">Title in WordPress *</span>
+                            <input v-model="form.title" @input="titleTouched = true" type="text" class="h-10 w-full rounded-lg border-gray-200 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]" />
+                            <span class="mt-1 block text-xs text-gray-500">The site names sessions "Town - Season". Filled in for you.</span>
+                            <span v-if="form.errors.title" class="mt-1 block text-xs text-red-600">{{ form.errors.title }}</span>
                         </label>
                         <label class="flex items-center gap-2 text-sm font-semibold text-gray-800 sm:col-span-2">
                             <input v-model="form.published" type="checkbox" class="rounded border-gray-300 text-[#0B7A8A] focus:ring-[#16C3D9]" />

@@ -2,11 +2,14 @@
 
 namespace App\Http\Controllers;
 
+use App\Services\PlaceSearch;
 use App\Services\WordPress\FilmSites;
 use App\Services\WordPress\WordPressScheduleService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
 use Throwable;
@@ -116,6 +119,59 @@ class ScheduleDashboardController extends Controller
     }
 
     /**
+     * Images in the film site's media library, for choosing a host logo that
+     * is already there. Read straight from the site; nothing is kept here.
+     */
+    public function media(Request $request): JsonResponse
+    {
+        return $this->onSiteJson($request, fn () => $this->schedule()->media(
+            trim((string) $request->query('search', '')) ?: null,
+            max(1, $request->integer('page', 1)),
+        ));
+    }
+
+    /**
+     * A new host logo, sent on to the film site's media library and returned
+     * so the form can point the session at it. The app keeps no copy: PHP
+     * deletes the uploaded temporary file when this request ends.
+     */
+    public function upload(Request $request): JsonResponse
+    {
+        $request->validate([
+            // Raster images only. An SVG is a script-capable document and the
+            // film sites would then serve it from their own domain.
+            'file' => ['required', 'file', 'image', 'mimes:jpg,jpeg,png,gif,webp', 'max:5120'],
+        ], [
+            'file.required' => 'Choose an image to upload.',
+            'file.image' => 'The logo has to be an image (JPG, PNG, GIF or WebP).',
+            'file.mimes' => 'The logo has to be a JPG, PNG, GIF or WebP image.',
+            'file.max' => 'The logo can be at most 5 MB.',
+        ]);
+
+        $file = $request->file('file');
+        $extension = strtolower($file->guessExtension() ?: $file->getClientOriginalExtension());
+        $name = Str::slug(pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME)) ?: 'host-logo';
+
+        return $this->onSiteJson($request, fn () => $this->schedule()->uploadMedia(
+            $file->getRealPath(),
+            Str::limit($name, 80, '').'.'.$extension,
+            (string) $file->getMimeType(),
+        ));
+    }
+
+    /** Map coordinates for a venue and town, for the session's map pin. */
+    public function geocode(Request $request, PlaceSearch $places): JsonResponse
+    {
+        $data = $request->validate(['q' => ['required', 'string', 'max:300']]);
+
+        try {
+            return response()->json(['results' => $places->find(strip_tags($data['q']))]);
+        } catch (Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 502);
+        }
+    }
+
+    /**
      * The form, checked before anything is sent to WordPress.
      *
      * @return array<string, mixed>
@@ -141,11 +197,17 @@ class ScheduleDashboardController extends Controller
             'time_zone_manual' => ['nullable', 'string', 'max:100'],
             'ticket_link' => ['nullable', 'url:http,https', 'max:2000'],
             'facebook_link' => ['nullable', 'url:http,https', 'max:2000'],
-            'kind' => ['nullable', 'string', 'max:100', 'regex:/^[a-z0-9_\-]+$/'],
+            // The film site's map colours each pin by kind and breaks when a
+            // published session has none, so a public session must have one.
+            'kind' => ['nullable', 'required_if_accepted:published', 'string', 'max:100', 'regex:/^[a-z0-9_\-]+$/'],
             'button' => ['nullable', 'string', 'max:100', 'regex:/^[a-z0-9_\-]+$/'],
             'latitude' => ['nullable', 'numeric', 'between:-90,90'],
             'longitude' => ['nullable', 'numeric', 'between:-180,180'],
+            // An image in the film site's media library, by its id. The site
+            // itself refuses anything that is not an image it holds.
+            'hosted_by' => ['nullable', 'integer', 'min:1'],
         ], [
+            'kind.required_if_accepted' => 'Choose the kind of show. The film site\'s map needs it to colour the pin.',
             'date.required_unless' => 'Give the date, or tick "Date to be confirmed".',
             'start.required_unless' => 'Give the start time, or tick "Date to be confirmed".',
             'ticket_link.url' => 'The ticket link has to be a full web address, starting https://',
@@ -218,6 +280,20 @@ class ScheduleDashboardController extends Controller
         }
 
         return back()->with('success', $message);
+    }
+
+    /** onSite() for the chooser's JSON calls: the answer, or a message and an error status. */
+    private function onSiteJson(Request $request, callable $work): JsonResponse
+    {
+        if (! $this->useSite($request)) {
+            return response()->json(['message' => $this->siteProblem($request, 'so nothing was done')], 422);
+        }
+
+        try {
+            return response()->json($work());
+        } catch (Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 502);
+        }
     }
 
     private function siteProblem(Request $request, string $consequence = 'so nothing was written'): string

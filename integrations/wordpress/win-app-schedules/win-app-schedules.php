@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: Win App Schedules
- * Description: Lets the Win App read and edit this site's screening sessions over the REST API. Exposes the session's schedule fields (date, time, venue, ticket link, button) and nothing else.
- * Version:     0.1.1
+ * Description: Lets the Win App read and edit this site's screening sessions over the REST API. Exposes the session's schedule fields (date, time, venue, ticket link, button, map pin, host logo) and nothing else.
+ * Version:     0.2.0
  * Author:      Fence
  */
 
@@ -24,6 +24,8 @@ if (! defined('ABSPATH')) {
  * the schedule pages; it only lets an authenticated editor reach them.
  */
 const WIN_APP_SCHEDULES_POST_TYPE = 'session';
+
+const WIN_APP_SCHEDULES_VERSION = '0.2.0';
 
 /**
  * The fields the Win App may read and write, by the name they are stored
@@ -47,8 +49,11 @@ const WIN_APP_SCHEDULES_FIELDS = [
     'hosted_by',
 ];
 
-/** Readable, never writable: the Win App has no business changing these. */
-const WIN_APP_SCHEDULES_READ_ONLY = ['hosted_by'];
+/**
+ * Readable, never writable. Empty since 0.2.0, when the host logo became
+ * writable (as an image already in this site's media library, nothing else).
+ */
+const WIN_APP_SCHEDULES_READ_ONLY = [];
 
 /** Returned by win_app_schedules_clean() for a value that must not be stored. */
 const WIN_APP_SCHEDULES_SKIP = "\0win-app-skip";
@@ -134,6 +139,22 @@ function win_app_schedules_clean(int $post_id, string $name, $value)
             $max = $name === 'latitude' ? 90 : 180;
             return ($n >= -$max && $n <= $max) ? (string) $n : '';
 
+        case 'hosted_by':
+            // The host logo: an image already in this site's media library,
+            // by its attachment id. The Win App uploads to the library first
+            // (core /wp/v2/media, under the editor's own upload rights) and
+            // then points the session at it. Empty or 0 removes the logo.
+            if ($value === '' || $value === null || (string) $value === '0') {
+                return '';
+            }
+            if (! ctype_digit((string) $value)) {
+                return WIN_APP_SCHEDULES_SKIP;
+            }
+            $attachment = (int) $value;
+            return get_post_type($attachment) === 'attachment' && wp_attachment_is_image($attachment)
+                ? $attachment
+                : WIN_APP_SCHEDULES_SKIP;
+
         case 'date_time_zone':
         case 'kind':
         case 'status':
@@ -197,6 +218,10 @@ add_action('rest_api_init', function () {
                 $value = get_post_meta($post['id'], $name, true);
                 $out[$name] = $value === '' ? null : $value;
             }
+            // The logo as a picture, so the Win App can show it without a
+            // second request per session.
+            $logo = (int) ($out['hosted_by'] ?? 0);
+            $out['hosted_by_url'] = $logo ? (wp_get_attachment_image_url($logo, 'medium') ?: null) : null;
             return $out;
         },
         'update_callback' => function ($value, $post) {
@@ -246,10 +271,11 @@ add_action('rest_api_init', function () {
                     'required' => ! empty($field['required']),
                     'instructions' => $field['instructions'] ?? '',
                     'default' => $field['default_value'] ?? null,
+                    'read_only' => in_array($name, WIN_APP_SCHEDULES_READ_ONLY, true),
                 ] : null;
             }
             return [
-                'version' => '0.1.1',
+                'version' => WIN_APP_SCHEDULES_VERSION,
                 'fields' => $out,
             ];
         },
