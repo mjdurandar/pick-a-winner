@@ -323,6 +323,7 @@ function resetExtras(s = null) {
 
 function openNew() {
     editing.value = null;
+    copyOf.value = null;
     titleTouched.value = false;
     form.reset();
     form.clearErrors();
@@ -336,8 +337,48 @@ function openNew() {
 
 function openEdit(s) {
     editing.value = s;
+    copyOf.value = null;
     titleTouched.value = true;
     form.clearErrors();
+    fill(s);
+    resetExtras(s);
+    showForm.value = true;
+}
+
+// A new session that starts as a copy of another: the same tour stop run by
+// another host, or the same venue on another night. Nothing is written until
+// "Add to schedule", and the original is never touched.
+const copyOf = ref(null);
+
+function openDuplicate(s) {
+    editing.value = null;
+    copyOf.value = s;
+    // The title follows the town again, so a new town renames the copy.
+    titleTouched.value = false;
+    form.clearErrors();
+    fill(s);
+    resetExtras(s);
+    showForm.value = true;
+}
+
+const same = (a, b) => (a ?? '').toString().trim() === (b ?? '').toString().trim();
+
+// The copy has a new town or venue but the pin is still the original's.
+const pinIsTheOriginals = computed(() => {
+    const o = copyOf.value;
+    return !!o && form.latitude !== '' && same(form.latitude, o.latitude) && same(form.longitude, o.longitude)
+        && (!same(form.location, o.location) || !same(form.venue, o.venue));
+});
+
+// Saved as it stands, the copy would be the same show listed twice.
+const copyUnchanged = computed(() => {
+    const o = copyOf.value;
+    return !!o && same(form.location, o.location) && same(form.venue, o.venue)
+        && form.tbc === o.tbc && same(form.date, o.date) && same(form.start, o.start)
+        && same(form.region, o.region) && same(form.season, o.season);
+});
+
+function fill(s) {
     Object.assign(form, {
         title: s.title ?? '',
         published: s.published,
@@ -360,8 +401,6 @@ function openEdit(s) {
         longitude: s.longitude ?? '',
         hosted_by: s.hosted_by ?? null,
     });
-    resetExtras(s);
-    showForm.value = true;
 }
 
 // The site names sessions "Town - 2026". Kept in step with the town and the
@@ -372,7 +411,19 @@ watch(() => [form.location, form.season], () => {
     form.title = [form.location.trim(), yr].filter(Boolean).join(' - ');
 });
 
-function save() {
+async function save() {
+    if (copyUnchanged.value) {
+        const ok = await Swal.fire({
+            title: 'Same as the original',
+            text: `This copy has the same town, venue and date as ${copyOf.value.title}, so the schedule would list that show twice. Add it anyway?`,
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: 'Add anyway',
+            cancelButtonText: 'Go back and change it',
+        });
+        if (!ok.isConfirmed) return;
+    }
+
     const payload = ({ hosted_by, ...data }) => ({
         ...data,
         // Sent only where the site can take it, so an older plugin's sessions
@@ -611,6 +662,11 @@ async function trash() {
                                         class="h-9 rounded-lg px-3 text-sm font-semibold leading-9 text-[#0B7A8A] hover:bg-[#ECFAFD]"
                                     >View</a>
                                     <button
+                                        v-if="writable && s.has_details" type="button" @click="openDuplicate(s)"
+                                        title="Start a new session from a copy of this one"
+                                        class="h-9 rounded-lg border border-gray-200 px-3 text-sm font-semibold text-gray-700 hover:bg-gray-50"
+                                    >Duplicate</button>
+                                    <button
                                         v-if="writable" type="button" @click="openEdit(s)"
                                         class="h-9 rounded-lg bg-[#16C3D9] px-4 text-sm font-bold text-[#06242A] hover:brightness-105"
                                     >Edit</button>
@@ -627,11 +683,16 @@ async function trash() {
         </div>
 
         <!-- New / edit -->
-        <Modal :show="showForm" max-width="3xl" :title="editing ? `Edit ${editing.title}` : 'New session'" @close="showForm = false">
+        <Modal :show="showForm" max-width="3xl" :title="editing ? `Edit ${editing.title}` : copyOf ? `New session, copied from ${copyOf.title}` : 'New session'" @close="showForm = false">
             <form id="session-form" @submit.prevent="save" class="space-y-5 px-6 py-5">
                 <p class="rounded-lg bg-[#ECFAFD] px-3 py-2 text-xs text-[#0B5563]">
                     Saves straight to <strong>{{ siteLabel }}</strong>. The schedule page for this region and season lists
                     it automatically.
+                </p>
+                <p v-if="copyOf" class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                    Everything below is copied from <strong>{{ copyOf.title }}</strong>. Change what is different for this
+                    show (town, venue, date, ticket link, map pin, host logo), then press Add to schedule. The original is
+                    not changed.
                 </p>
 
                 <div class="grid gap-4 sm:grid-cols-2">
@@ -820,6 +881,9 @@ async function trash() {
                             </button>
                         </li>
                     </ul>
+                    <p v-if="pinIsTheOriginals" class="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                        The pin is still where {{ copyOf.title }} is. Press Find on map, or click the new spot.
+                    </p>
                     <div class="mt-3">
                         <MapPinPicker :latitude="form.latitude" :longitude="form.longitude" @pick="pickPlace" />
                     </div>
