@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, onUnmounted } from 'vue';
+import { ref, reactive, computed, watch, onUnmounted } from 'vue';
 import { Head, router, usePage, useForm } from '@inertiajs/vue3';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import Modal from '@/Components/Modal.vue';
@@ -440,11 +440,15 @@ async function save() {
     });
 
     loadingWhat.value = editing.value ? 'Saving to the film site…' : 'Adding to the film site…';
+    // Taken now: what was added, for the WIN locations question afterwards.
+    const added = editing.value ? null : { title: form.title, ...winQuery() };
     const opts = {
         preserveScroll: true,
         only: ['sessions', 'flash', 'errors', 'loadError'],
         onSuccess: () => {
-            if (!page.props.flash?.error) showForm.value = false;
+            if (page.props.flash?.error) return;
+            showForm.value = false;
+            if (added) openWin(added);
         },
     };
 
@@ -452,6 +456,130 @@ async function save() {
         form.transform(payload).post(r('schedules.update', { session: editing.value.id }), opts);
     } else {
         form.transform(payload).post(r('schedules.store'), opts);
+    }
+}
+
+// -- WIN locations ------------------------------------------------------------------
+//
+// A show just added to the film site can also be a location in WIN. The app
+// checks the event first: the same show (name, date and time all the same)
+// is never added twice, and a look-alike is shown side by side so someone
+// decides whether it is really a different show.
+
+const termSlug = (tax, id) => props.taxonomies?.[tax]?.find((t) => t.id === Number(id))?.slug ?? '';
+
+function winQuery() {
+    return {
+        location: form.location,
+        venue: form.venue,
+        area_name: termName('area', Number(form.area)),
+        region_name: termName('region', Number(form.region)),
+        region_slug: termSlug('region', form.region),
+        season_name: termName('season', Number(form.season)),
+        tbc: form.tbc ? 1 : 0,
+        date: form.tbc ? '' : form.date,
+        start: form.tbc ? '' : form.start,
+        kind: form.kind,
+    };
+}
+
+const win = reactive({
+    open: false,
+    loading: false,
+    saving: false,
+    error: '',
+    title: '',
+    query: {},
+    events: [],
+    eventId: '',
+    suggested: false,
+    categories: [],
+    countries: [],
+    exact: null,
+    similar: [],
+    fields: { name: '', date: '', time: '', state: '', country: '', category: '' },
+    dateTba: false,
+    timeTba: false,
+});
+
+async function openWin(added) {
+    const { title, ...query } = added;
+    Object.assign(win, { open: true, title, query, error: '', exact: null, similar: [], eventId: '', suggested: false });
+    await checkWin();
+}
+
+async function checkWin(eventId = null) {
+    win.loading = true;
+    win.error = '';
+    try {
+        const { data } = await window.axios.get(r('schedules.win-location'), {
+            params: { ...win.query, ...(eventId ? { event_id: eventId } : {}) },
+        });
+        Object.assign(win, {
+            events: data.events,
+            eventId: data.event_id ?? '',
+            suggested: data.suggested,
+            categories: data.categories,
+            countries: data.countries,
+            exact: data.exact,
+            similar: data.similar,
+        });
+        win.fields = { ...data.proposal };
+        win.dateTba = data.proposal.date === 'TBA';
+        win.timeTba = data.proposal.time === 'TBA';
+    } catch (e) {
+        win.error = errorText(e, 'WIN locations could not be checked.');
+    } finally {
+        win.loading = false;
+    }
+}
+
+function chooseWinEvent(id) {
+    win.eventId = id;
+    if (id) checkWin(id);
+    else Object.assign(win, { exact: null, similar: [], suggested: false });
+}
+
+const winEventName = computed(() => win.events.find((e) => e.id === Number(win.eventId))?.name ?? '');
+
+// A cell of an existing location that differs from the new one.
+const differs = (loc, key) => (loc[key] ?? '').toString().trim().toLowerCase() !== (win.fields[key] ?? '').toString().trim().toLowerCase();
+
+async function addWin() {
+    win.saving = true;
+    win.error = '';
+    try {
+        const { data } = await window.axios.post(r('schedules.win-location.store'), {
+            event_id: win.eventId || null,
+            ...win.fields,
+            date: win.dateTba ? 'TBA' : win.fields.date,
+            time: win.timeTba ? 'TBA' : win.fields.time,
+            // Only once the look-alikes have been on screen.
+            confirm_duplicate: win.similar.length > 0,
+        });
+        win.saving = false;
+        // Shown while this box is still open: a closing dialog takes its
+        // pop-up down with it.
+        const next = await Swal.fire({
+            title: 'Added to WIN locations',
+            text: `${data.location.name} is now a location in ${winEventName.value}.`,
+            icon: 'success',
+            showCancelButton: true,
+            confirmButtonText: 'Done',
+            cancelButtonText: 'Open the locations',
+        });
+        win.open = false;
+        if (next.dismiss === Swal.DismissReason.cancel) router.visit(data.url);
+    } catch (e) {
+        const data = e?.response?.data;
+        if (e?.response?.status === 409) {
+            // Someone added it meanwhile, or the edited name now matches one.
+            win.exact = data.exact ?? null;
+            win.similar = data.similar ?? [];
+        }
+        win.error = errorText(e, 'The location could not be added.');
+    } finally {
+        win.saving = false;
     }
 }
 
@@ -932,6 +1060,148 @@ async function trash() {
                 >
                     {{ editing ? 'Save changes' : 'Add to schedule' }}
                 </button>
+            </template>
+        </Modal>
+
+        <!-- After adding: also a WIN location? -->
+        <Modal :show="win.open" max-width="3xl" title="Also add to WIN locations?" @close="win.open = false">
+            <div class="space-y-5 px-6 py-5">
+                <p class="text-sm text-gray-700">
+                    <strong>{{ win.title }}</strong> is on the {{ siteLabel }} schedule. Should it also be a location in
+                    WIN, with the event's other locations?
+                </p>
+
+                <label class="block">
+                    <span class="mb-1 block text-xs font-bold text-gray-600">WIN event *</span>
+                    <select
+                        :value="win.eventId" @change="chooseWinEvent($event.target.value ? Number($event.target.value) : '')"
+                        :disabled="win.loading || win.saving"
+                        class="h-10 w-full rounded-lg border-gray-200 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]"
+                    >
+                        <option value="">Choose the event…</option>
+                        <option v-for="e in win.events" :key="e.id" :value="e.id">{{ e.name }}{{ e.enabled ? '' : ' (closed)' }}</option>
+                    </select>
+                    <span v-if="win.suggested" class="mt-1 block text-xs text-gray-500">
+                        Picked from the tour, region and season. Change it if it is wrong.
+                    </span>
+                </label>
+
+                <p v-if="win.loading" class="text-sm text-gray-500">Checking WIN locations…</p>
+
+                <template v-else-if="win.eventId">
+                    <!-- The same show: nothing to compare, nothing to add. -->
+                    <div v-if="win.exact" class="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+                        <p class="font-bold">Already in WIN locations</p>
+                        <p class="mt-1">
+                            {{ win.exact.name }} · {{ win.exact.date === 'TBA' ? 'Date TBA' : formatDate(win.exact.date) }}
+                            · {{ win.exact.time === 'TBA' ? 'Time TBA' : formatTime(win.exact.time) }}
+                        </p>
+                        <p class="mt-1 text-xs">Same name, venue, date and time, so there is nothing to add.</p>
+                    </div>
+
+                    <template v-else>
+                        <!-- Look-alikes, side by side with the new one. -->
+                        <div v-if="win.similar.length" class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
+                            <p class="text-sm font-bold text-amber-900">{{ winEventName }} already has a location like this</p>
+                            <p class="mt-1 text-xs text-amber-900">
+                                Compare them. Differences are highlighted. Add it only if it is a different show.
+                            </p>
+                            <div class="mt-3 overflow-x-auto rounded-lg border border-amber-200 bg-white">
+                                <table class="w-full text-left text-xs">
+                                    <thead class="bg-gray-50 text-gray-600">
+                                        <tr>
+                                            <th class="px-3 py-2 font-bold"></th>
+                                            <th class="px-3 py-2 font-bold">Name (town, state, venue)</th>
+                                            <th class="px-3 py-2 font-bold">Date</th>
+                                            <th class="px-3 py-2 font-bold">Time</th>
+                                            <th class="px-3 py-2 font-bold">Category</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr class="border-t border-gray-100 font-semibold text-gray-900">
+                                            <td class="px-3 py-2 text-[#0B7A8A]">New</td>
+                                            <td class="px-3 py-2">{{ win.fields.name }}</td>
+                                            <td class="px-3 py-2">{{ win.dateTba ? 'TBA' : formatDate(win.fields.date) }}</td>
+                                            <td class="px-3 py-2">{{ win.timeTba ? 'TBA' : formatTime(win.fields.time) }}</td>
+                                            <td class="px-3 py-2">{{ win.fields.category }}</td>
+                                        </tr>
+                                        <tr v-for="loc in win.similar" :key="loc.id" class="border-t border-gray-100 text-gray-700">
+                                            <td class="px-3 py-2 text-gray-500">In WIN</td>
+                                            <td class="px-3 py-2" :class="differs(loc, 'name') && 'bg-amber-100'">{{ loc.name }}</td>
+                                            <td class="px-3 py-2" :class="differs(loc, 'date') && 'bg-amber-100'">{{ loc.date === 'TBA' ? 'TBA' : formatDate(loc.date) }}</td>
+                                            <td class="px-3 py-2" :class="differs(loc, 'time') && 'bg-amber-100'">{{ loc.time === 'TBA' ? 'TBA' : formatTime(loc.time) }}</td>
+                                            <td class="px-3 py-2" :class="differs(loc, 'category') && 'bg-amber-100'">{{ loc.category || '—' }}</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                        <p v-else class="rounded-lg bg-[#ECFAFD] px-3 py-2 text-xs text-[#0B5563]">
+                            Not in {{ winEventName }} yet. Check the details below, then add it.
+                        </p>
+
+                        <div class="grid gap-4 sm:grid-cols-2">
+                            <label class="block sm:col-span-2">
+                                <span class="mb-1 block text-xs font-bold text-gray-600">Location name *</span>
+                                <input v-model="win.fields.name" type="text" class="h-10 w-full rounded-lg border-gray-200 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]" />
+                                <span class="mt-1 block text-xs text-gray-500">"Town STATE - Venue", the way the master sheet names it.</span>
+                            </label>
+                            <div>
+                                <span class="mb-1 block text-xs font-bold text-gray-600">Date *</span>
+                                <input v-model="win.fields.date" :disabled="win.dateTba" type="date" class="h-10 w-full rounded-lg border-gray-200 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9] disabled:bg-gray-50" />
+                                <label class="mt-1 flex items-center gap-2 text-xs text-gray-600">
+                                    <input v-model="win.dateTba" type="checkbox" class="rounded border-gray-300 text-[#0B7A8A] focus:ring-[#16C3D9]" /> TBA
+                                </label>
+                            </div>
+                            <div>
+                                <span class="mb-1 block text-xs font-bold text-gray-600">Time *</span>
+                                <input v-model="win.fields.time" :disabled="win.timeTba" type="time" class="h-10 w-full rounded-lg border-gray-200 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9] disabled:bg-gray-50" />
+                                <label class="mt-1 flex items-center gap-2 text-xs text-gray-600">
+                                    <input v-model="win.timeTba" type="checkbox" class="rounded border-gray-300 text-[#0B7A8A] focus:ring-[#16C3D9]" /> TBA
+                                </label>
+                            </div>
+                            <label class="block">
+                                <span class="mb-1 block text-xs font-bold text-gray-600">State</span>
+                                <input v-model="win.fields.state" type="text" maxlength="3" class="h-10 w-full rounded-lg border-gray-200 text-sm uppercase focus:border-[#16C3D9] focus:ring-[#16C3D9]" />
+                            </label>
+                            <label class="block">
+                                <span class="mb-1 block text-xs font-bold text-gray-600">Country *</span>
+                                <select v-model="win.fields.country" class="h-10 w-full rounded-lg border-gray-200 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]">
+                                    <option value="">Choose…</option>
+                                    <option v-for="c in win.countries" :key="c" :value="c">{{ c }}</option>
+                                </select>
+                            </label>
+                            <label class="block sm:col-span-2">
+                                <span class="mb-1 block text-xs font-bold text-gray-600">Category *</span>
+                                <select v-model="win.fields.category" class="h-10 w-full rounded-lg border-gray-200 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]">
+                                    <option value="">Choose…</option>
+                                    <option v-for="c in win.categories" :key="c" :value="c">{{ c }}</option>
+                                </select>
+                            </label>
+                        </div>
+                    </template>
+                </template>
+
+                <p v-if="win.error" class="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{{ win.error }}</p>
+            </div>
+
+            <template #footer>
+                <template v-if="win.exact">
+                    <button type="button" @click="win.open = false" class="h-10 rounded-lg bg-[#16C3D9] px-5 text-sm font-bold text-[#06242A] hover:brightness-105">
+                        Done
+                    </button>
+                </template>
+                <template v-else>
+                    <button type="button" @click="win.open = false" class="h-10 rounded-lg px-4 text-sm font-semibold text-gray-600 hover:bg-gray-100">
+                        {{ win.similar.length ? "Don't add" : 'Not now' }}
+                    </button>
+                    <button
+                        type="button" @click="addWin" :disabled="win.loading || win.saving || !win.eventId"
+                        class="h-10 rounded-lg bg-[#16C3D9] px-5 text-sm font-bold text-[#06242A] hover:brightness-105 disabled:opacity-50"
+                    >
+                        {{ win.saving ? 'Adding…' : win.similar.length ? 'Add anyway, it is a different show' : 'Add to WIN locations' }}
+                    </button>
+                </template>
             </template>
         </Modal>
     </AuthenticatedLayout>

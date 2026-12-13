@@ -2,7 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Location;
+use App\Services\LocationValueParser;
 use App\Services\PlaceSearch;
+use App\Services\ScheduleLocationMatcher;
 use App\Services\WordPress\FilmSites;
 use App\Services\WordPress\WordPressScheduleService;
 use Illuminate\Http\JsonResponse;
@@ -10,6 +13,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 use Throwable;
@@ -169,6 +173,113 @@ class ScheduleDashboardController extends Controller
         } catch (Throwable $e) {
             return response()->json(['message' => $e->getMessage()], 502);
         }
+    }
+
+    /**
+     * After a session is added: the WIN location it would be, the event it
+     * most likely belongs to, and what that event already has like it.
+     * Reads only; nothing is created until addWinLocation().
+     */
+    public function winLocation(Request $request, ScheduleLocationMatcher $matcher): JsonResponse
+    {
+        $data = $request->validate([
+            'event_id' => ['nullable', 'integer', 'exists:events,id'],
+            'location' => ['nullable', 'string', 'max:200'],
+            'venue' => ['nullable', 'string', 'max:200'],
+            'area_name' => ['nullable', 'string', 'max:100'],
+            'region_name' => ['nullable', 'string', 'max:100'],
+            'region_slug' => ['nullable', 'string', 'max:100'],
+            'season_name' => ['nullable', 'string', 'max:100'],
+            'tbc' => ['nullable', 'boolean'],
+            'date' => ['nullable', 'date_format:Y-m-d'],
+            'start' => ['nullable', 'date_format:H:i'],
+            'kind' => ['nullable', 'string', 'max:100'],
+        ]);
+
+        $this->useSite($request);
+        $siteKey = (string) $this->siteKey;
+
+        $proposal = $matcher->proposal($data);
+        $eventId = $data['event_id'] ?? ($siteKey !== '' ? $matcher->suggestEvent(
+            $this->sites->url($siteKey),
+            $this->sites->label($siteKey),
+            $data['region_slug'] ?? null,
+            $data['region_name'] ?? null,
+            $data['season_name'] ?? null,
+        ) : null);
+
+        return response()->json([
+            'proposal' => $proposal,
+            'events' => $matcher->events(),
+            'event_id' => $eventId,
+            'suggested' => ! isset($data['event_id']) && $eventId !== null,
+            'categories' => ScheduleLocationMatcher::CATEGORIES,
+            'countries' => ScheduleLocationMatcher::COUNTRIES,
+        ] + ($eventId ? $matcher->matches($eventId, $proposal) : ['exact' => null, 'similar' => []]));
+    }
+
+    /**
+     * Add the session to the event's WIN locations, as confirmed on screen.
+     *
+     * Checked again here: the same show is never added twice, and a
+     * look-alike only when the person has seen it and said it is different.
+     */
+    public function addWinLocation(Request $request, ScheduleLocationMatcher $matcher, LocationValueParser $parser): JsonResponse
+    {
+        $data = $request->validate([
+            'event_id' => ['required', 'integer', 'exists:events,id'],
+            'name' => ['required', 'string', 'max:255'],
+            'date' => ['required', 'string', function ($attribute, $value, $fail) {
+                if ($value !== 'TBA' && (! preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $m) || ! checkdate((int) $m[2], (int) $m[3], (int) $m[1]))) {
+                    $fail('The date must be a valid date, or TBA if it is not set yet.');
+                }
+            }],
+            'time' => ['required', 'string', 'regex:/^(TBA|([01]\d|2[0-3]):[0-5]\d)$/'],
+            'state' => ['nullable', 'string', 'max:3'],
+            'country' => ['required', 'string', Rule::in(ScheduleLocationMatcher::COUNTRIES)],
+            'category' => ['required', 'string', Rule::in(ScheduleLocationMatcher::CATEGORIES)],
+            'confirm_duplicate' => ['nullable', 'boolean'],
+        ], [
+            'event_id.required' => 'Choose which WIN event this show belongs to.',
+            'time.regex' => 'The time has to look like 18:30, or be TBA.',
+            'country.required' => 'Choose the country.',
+            'category.required' => 'Choose the category.',
+        ]);
+
+        $data['name'] = trim(preg_replace('/\s+/', ' ', strip_tags($data['name'])));
+        $data['state'] = strtoupper(trim((string) ($data['state'] ?? ''))) ?: null;
+
+        $found = $matcher->matches((int) $data['event_id'], $data);
+
+        if ($found['exact']) {
+            return response()->json([
+                'message' => 'This show is already in WIN locations, so nothing was added.',
+            ] + $found, 409);
+        }
+
+        if ($found['similar'] && ! $request->boolean('confirm_duplicate')) {
+            return response()->json([
+                'message' => 'The event already has a location like this one. Compare them, then add it only if it is a different show.',
+            ] + $found, 409);
+        }
+
+        $location = Location::create([
+            'name' => $data['name'],
+            'event_id' => (int) $data['event_id'],
+            'date' => $data['date'],
+            'time' => $data['time'],
+            'state' => $data['state'],
+            'country' => $data['country'],
+            'category' => $data['category'],
+            // Hosts of one event are told one password; a new stop joins it.
+            'password' => $parser->passwordForNewLocation((int) $data['event_id']),
+        ]);
+
+        return response()->json([
+            'message' => "Added {$location->name} to WIN locations.",
+            'location' => ['id' => $location->id, 'name' => $location->name],
+            'url' => route('location.locationpage', $location->event_id),
+        ]);
     }
 
     /**

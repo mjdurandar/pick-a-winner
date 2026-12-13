@@ -17,10 +17,10 @@ use App\Http\Controllers\NewsletterResubscribeReportController;
 use App\Http\Controllers\PickaWinnerController;
 use App\Http\Controllers\PrizeController;
 use App\Http\Controllers\ProfileController;
+use App\Http\Controllers\ScheduleDashboardController;
 use App\Http\Controllers\SheetSyncController;
 use App\Http\Controllers\SignUpFormController;
 use App\Http\Controllers\SponsorDashboardController;
-use App\Http\Controllers\ScheduleDashboardController;
 use App\Http\Controllers\UsersController;
 use App\Http\Controllers\WordPressFeedController;
 use App\Http\Middleware\RoleMiddleware;
@@ -157,6 +157,8 @@ Route::middleware(['auth', RoleMiddleware::class.':admin'])->group(function () {
     Route::get('/schedules/media', [ScheduleDashboardController::class, 'media'])->name('schedules.media');
     Route::post('/schedules/media', [ScheduleDashboardController::class, 'upload'])->middleware('throttle:30,1')->name('schedules.media.upload');
     Route::get('/schedules/geocode', [ScheduleDashboardController::class, 'geocode'])->middleware('throttle:30,1')->name('schedules.geocode');
+    Route::get('/schedules/win-location', [ScheduleDashboardController::class, 'winLocation'])->name('schedules.win-location');
+    Route::post('/schedules/win-location', [ScheduleDashboardController::class, 'addWinLocation'])->middleware('throttle:30,1')->name('schedules.win-location.store');
 
     Route::middleware(\App\Http\Middleware\EnsureMasterSheetAccess::class)->group(function () {
         // GOOGLE ACCOUNT (master sheet sync reads the shared spreadsheet as this account)
