@@ -144,12 +144,9 @@ Route::middleware(['auth', RoleMiddleware::class.':admin,host'])->group(function
 });
 
 Route::middleware(['auth', RoleMiddleware::class.':admin'])->group(function () {
-    // MASTER SHEET SYNC — admin *and* the named owner account. See
-    // EnsureMasterSheetAccess: this screen holds the Google connection and can
-    // delete locations, so it is not open to every admin.
     // Schedules — the film site's own screening sessions, read and edited in
-    // place; nothing about a session is stored in this app. For every admin,
-    // not only the master sheet owner: the bookings team adds the shows.
+    // place; nothing about a session is stored in this app. The bookings team
+    // adds the shows.
     Route::get('/schedules', [ScheduleDashboardController::class, 'index'])->name('schedules.index');
     Route::post('/schedules/sessions', [ScheduleDashboardController::class, 'store'])->name('schedules.store');
     Route::post('/schedules/sessions/{session}', [ScheduleDashboardController::class, 'update'])->whereNumber('session')->name('schedules.update');
@@ -185,6 +182,8 @@ Route::middleware(['auth', RoleMiddleware::class.':admin'])->group(function () {
     Route::post('/sponsor-dashboard/groups/{group}/partners/{index}', [SponsorDashboardController::class, 'updatePartner'])->whereNumber(['group', 'index'])->name('sponsorDashboard.partners.update');
     Route::delete('/sponsor-dashboard/groups/{group}/partners/{index}', [SponsorDashboardController::class, 'destroyPartner'])->whereNumber(['group', 'index'])->name('sponsorDashboard.partners.destroy');
 
+    // MASTER SHEET SYNC and its Google connection — every admin (see
+    // User::canManageMasterSheet). What they do here goes in the activity log.
     Route::middleware(\App\Http\Middleware\EnsureMasterSheetAccess::class)->group(function () {
         // GOOGLE ACCOUNT (master sheet sync reads the shared spreadsheet as this account)
         Route::get('/integrations/google/connect', [GoogleIntegrationController::class, 'redirect'])->name('google.integration.connect');

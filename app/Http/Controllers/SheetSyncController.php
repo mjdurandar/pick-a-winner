@@ -6,6 +6,7 @@ use App\Exceptions\GoogleOAuthException;
 use App\Exceptions\GoogleSheetsException;
 use App\Jobs\SyncSheetSourceJob;
 use App\Models\Events;
+use App\Models\ExportLog;
 use App\Models\GoogleConnection;
 use App\Models\Location;
 use App\Models\Prize;
@@ -146,6 +147,8 @@ class SheetSyncController extends Controller
         // found, and the admin is right here to see it if it was not. No alert
         // for the same reason — a first preview is always a full batch, and
         // mailing it to the person who just asked for it says nothing.
+        $this->logAction('create', $source, 'Connected master sheet tab');
+
         SyncSheetSourceJob::dispatchSync($source->id, notify: false);
 
         return back()->with('success', "Connected '{$source->tab_name}'. Review what it would do, then approve to apply it.");
@@ -168,12 +171,20 @@ class SheetSyncController extends Controller
 
         $sheetSource->update($validated);
 
+        if ($sheetSource->wasChanged()) {
+            $this->logAction('update', $sheetSource, 'Changed master sheet tab', [
+                'changes' => array_diff_key($sheetSource->getChanges(), ['updated_at' => true]),
+            ]);
+        }
+
         return back()->with('success', 'Source updated.');
     }
 
     public function destroy(SheetSource $sheetSource): RedirectResponse
     {
         $tab = $sheetSource->tab_name;
+
+        $this->logAction('delete', $sheetSource, 'Disconnected master sheet tab');
 
         // Only the mapping goes. Locations this source created stay — they have
         // attendees and sign-ups hanging off them, and disconnecting a tab is not
@@ -287,6 +298,11 @@ class SheetSyncController extends Controller
 
         $sheetSource->recordApproval($request->user()?->id);
 
+        $this->logAction('update', $sheetSource, 'Approved master sheet changes', [
+            'created' => $applied['created'],
+            'updated' => $applied['updated'],
+        ]);
+
         // Re-read so the parked batch reflects reality again. A failure here is not
         // worth alarming anyone about — the changes did land, and the next
         // scheduled run will correct the display.
@@ -312,6 +328,8 @@ class SheetSyncController extends Controller
     public function discard(SheetSource $sheetSource): RedirectResponse
     {
         SheetSourceChange::where('sheet_source_id', $sheetSource->id)->delete();
+
+        $this->logAction('update', $sheetSource, 'Dismissed pending master sheet changes');
 
         return back()->with('success', "Dismissed the pending changes for '{$sheetSource->tab_name}'. The next run will pick them up again.");
     }
@@ -383,6 +401,11 @@ class SheetSyncController extends Controller
             ->where('action', SheetSourceChange::ACTION_MISSING)
             ->where('location_id', $location->id)
             ->delete();
+
+        $this->logAction('update', $sheetSource, 'Linked a master sheet row to an existing location', [
+            'location_id' => $location->id,
+            'location' => $location->name,
+        ]);
 
         return back()->with('success', $diff === []
             ? 'That row now matches the existing location, and nothing needs changing.'
@@ -697,5 +720,28 @@ class SheetSyncController extends Controller
 
         // Google's ids are long random strings; anything short is a mistake.
         return preg_match('/^[a-zA-Z0-9-_]{20,}$/', $input) ? $input : null;
+    }
+
+    /**
+     * Put an action on this screen into the activity log, with who did it.
+     *
+     * Every admin can use the sync, so what each one did has to be on record.
+     * Location writes (approve, remove, keep) are already logged by the
+     * Location observer; this covers the tab-level actions it cannot see.
+     *
+     * @param  array<string, mixed>  $extra
+     */
+    protected function logAction(string $category, SheetSource $source, string $label, array $extra = []): void
+    {
+        ExportLog::recordActivity($category, [
+            'target_type' => 'SheetSource',
+            'target_id' => (string) $source->id,
+            'params' => array_merge([
+                'model' => 'SheetSource',
+                'label' => $label.": {$source->tab_name}",
+                'tab' => $source->tab_name,
+                'event_id' => $source->event_id,
+            ], $extra),
+        ]);
     }
 }

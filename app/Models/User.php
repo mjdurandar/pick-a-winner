@@ -12,16 +12,14 @@ class User extends Authenticatable
     /**
      * Whether this account may reach the master sheet sync screen.
      *
-     * Deliberately one named account rather than the admin role: the screen
-     * holds a Google connection, applies batches to live locations and can
-     * delete a location along with its attendees. Compared case-insensitively
-     * because an email typed with different capitalisation is the same mailbox.
+     * Every admin, by MJ's decision (14 Dec 2026): it used to be one named
+     * owner account, but what admins do there is recorded in the activity log,
+     * so the screen is not locked away from them. The owner address
+     * (services.google.sheets.owner_email) is still who the sync's emails go to.
      */
     public function canManageMasterSheet(): bool
     {
-        $owner = config('services.google.sheets.owner_email');
-
-        return $owner !== null && strcasecmp((string) $this->email, (string) $owner) === 0;
+        return $this->role === 'admin';
     }
 
     /** @use HasFactory<\Database\Factories\UserFactory> */

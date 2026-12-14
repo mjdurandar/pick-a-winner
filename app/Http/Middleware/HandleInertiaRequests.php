@@ -61,8 +61,8 @@ class HandleInertiaRequests extends Middleware
      */
     protected function sheetReview(Request $request): ?array
     {
-        // Gated on the owner account, not the admin role: an admin who cannot
-        // open the sync screen would get a banner pointing at a 403.
+        // Gated on the same check as the sync screen, so the banner never points
+        // anyone at a page they cannot open.
         if (! $request->user()?->canManageMasterSheet()) {
             return null;
         }

@@ -7,18 +7,18 @@ use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Restricts the master sheet sync screen to the account that owns it.
+ * Restricts the master sheet sync screen to the people who may use it
+ * (User::canManageMasterSheet — every admin).
  *
- * The nav entry is hidden from everyone else, but a hidden link is not a
- * permission — the routes themselves have to refuse, or anyone who knows the
- * URL could connect a Google account or delete a location.
+ * A hidden nav entry is not a permission, so the routes themselves refuse
+ * anyone else.
  */
 class EnsureMasterSheetAccess
 {
     public function handle(Request $request, Closure $next): Response
     {
         if (! $request->user()?->canManageMasterSheet()) {
-            abort(403, 'The master sheet sync is limited to the account that owns the Google connection.');
+            abort(403, 'The master sheet sync is for admins only.');
         }
 
         return $next($request);

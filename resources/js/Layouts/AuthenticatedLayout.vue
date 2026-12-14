@@ -26,9 +26,9 @@ const userRole = computed(() => user.value?.role);
 const isAdmin = computed(() => userRole.value === 'admin');
 const isStaff = computed(() => userRole.value === 'admin' || userRole.value === 'host');
 
-// Whether this account owns the master sheet sync. Decided on the server (see
-// User::canManageMasterSheet) so the address lives in one place and the nav
-// cannot disagree with what the routes actually allow.
+// Whether this account may use the master sheet sync (every admin). Decided on
+// the server (see User::canManageMasterSheet) so the nav cannot disagree with
+// what the routes actually allow.
 const canManageMasterSheet = computed(() => page.props.canManageMasterSheet === true);
 
 // Film site checks whose last run failed or found errors (admins only).

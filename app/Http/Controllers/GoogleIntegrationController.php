@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Exceptions\GoogleOAuthException;
+use App\Models\ExportLog;
 use App\Models\GoogleConnection;
 use App\Services\GoogleOAuth;
 use Illuminate\Http\RedirectResponse;
@@ -66,7 +67,7 @@ class GoogleIntegrationController extends Controller
             return redirect()->route('sheetSync.index')->with('error', $e->getMessage());
         }
 
-        GoogleConnection::updateOrCreate(
+        $connection = GoogleConnection::updateOrCreate(
             ['purpose' => GoogleConnection::PURPOSE_SHEETS],
             [
                 'access_token' => $tokens['access_token'],
@@ -78,6 +79,8 @@ class GoogleIntegrationController extends Controller
                 'connected_at' => now(),
             ]
         );
+
+        $this->logAction('create', $connection, 'Connected the Google account for the master sheet sync');
 
         return redirect()->route('sheetSync.index')->with('success', 'Google account connected.');
     }
@@ -96,8 +99,28 @@ class GoogleIntegrationController extends Controller
             Log::warning('Google connection deleted locally but revoke failed', ['id' => $connection->id]);
         }
 
+        $this->logAction('delete', $connection, 'Disconnected the Google account for the master sheet sync');
+
         $connection->delete();
 
         return back()->with('success', 'Google account disconnected.');
+    }
+
+    /**
+     * Record who connected or disconnected the account. Every admin can do
+     * either, and disconnecting stops the sync for everyone, so it has to be on
+     * record. Only the Google address is logged, never a token.
+     */
+    protected function logAction(string $category, GoogleConnection $connection, string $label): void
+    {
+        ExportLog::recordActivity($category, [
+            'target_type' => 'GoogleConnection',
+            'target_id' => (string) $connection->id,
+            'params' => [
+                'model' => 'GoogleConnection',
+                'label' => $label.': '.$connection->google_account_email,
+                'google_account' => $connection->google_account_email,
+            ],
+        ]);
     }
 }
