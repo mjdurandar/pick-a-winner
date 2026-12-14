@@ -160,6 +160,31 @@ Route::middleware(['auth', RoleMiddleware::class.':admin'])->group(function () {
     Route::get('/schedules/win-location', [ScheduleDashboardController::class, 'winLocation'])->name('schedules.win-location');
     Route::post('/schedules/win-location', [ScheduleDashboardController::class, 'addWinLocation'])->middleware('throttle:30,1')->name('schedules.win-location.store');
 
+    // Sponsor Management dashboard (Partners) — a proxy onto the film site's own
+    // sponsor records. For every admin, not only the master sheet owner; no
+    // sponsor data is stored in this app.
+    Route::get('/sponsor-dashboard', [SponsorDashboardController::class, 'index'])->name('sponsorDashboard.index');
+
+    // Groups are the unit the film sites store: one tier, one region, one
+    // season, holding the partner rows below.
+    Route::post('/sponsor-dashboard/groups', [SponsorDashboardController::class, 'storeGroup'])->name('sponsorDashboard.groups.store');
+    Route::post('/sponsor-dashboard/groups/{group}', [SponsorDashboardController::class, 'updateGroup'])->whereNumber('group')->name('sponsorDashboard.groups.update');
+    Route::delete('/sponsor-dashboard/groups/{group}', [SponsorDashboardController::class, 'destroyGroup'])->whereNumber('group')->name('sponsorDashboard.groups.destroy');
+
+    // Whether a partners page shows this group. Publishing a group only
+    // allows it to be shown; this is what puts it on a page.
+    Route::post('/sponsor-dashboard/groups/{group}/place', [SponsorDashboardController::class, 'placeGroup'])->whereNumber('group')->name('sponsorDashboard.groups.place');
+    Route::post('/sponsor-dashboard/pages/{page}/order', [SponsorDashboardController::class, 'reorderPage'])->whereNumber('page')->name('sponsorDashboard.pages.reorder');
+
+    // A partner is a row inside a group, addressed by its position. POST
+    // rather than PATCH because every one of these carries a file upload.
+    Route::post('/sponsor-dashboard/groups/{group}/partners', [SponsorDashboardController::class, 'storePartner'])->whereNumber('group')->name('sponsorDashboard.partners.store');
+    // Before the {index} routes, and {index} is digits-only: otherwise the
+    // literal "order" matches as an index and never reaches this action.
+    Route::post('/sponsor-dashboard/groups/{group}/partners/order', [SponsorDashboardController::class, 'reorderPartners'])->whereNumber('group')->name('sponsorDashboard.partners.reorder');
+    Route::post('/sponsor-dashboard/groups/{group}/partners/{index}', [SponsorDashboardController::class, 'updatePartner'])->whereNumber(['group', 'index'])->name('sponsorDashboard.partners.update');
+    Route::delete('/sponsor-dashboard/groups/{group}/partners/{index}', [SponsorDashboardController::class, 'destroyPartner'])->whereNumber(['group', 'index'])->name('sponsorDashboard.partners.destroy');
+
     Route::middleware(\App\Http\Middleware\EnsureMasterSheetAccess::class)->group(function () {
         // GOOGLE ACCOUNT (master sheet sync reads the shared spreadsheet as this account)
         Route::get('/integrations/google/connect', [GoogleIntegrationController::class, 'redirect'])->name('google.integration.connect');
@@ -167,30 +192,6 @@ Route::middleware(['auth', RoleMiddleware::class.':admin'])->group(function () {
         Route::delete('/integrations/google', [GoogleIntegrationController::class, 'destroy'])->name('google.integration.destroy');
 
         // MASTER SHEET SYNC (read-only: which Google tabs feed which events)
-        // Sponsor Management dashboard — a proxy onto the film site's own sponsor
-        // records. Admin only; no sponsor data is stored in this app.
-        Route::get('/sponsor-dashboard', [SponsorDashboardController::class, 'index'])->name('sponsorDashboard.index');
-
-        // Groups are the unit the film sites store: one tier, one region, one
-        // season, holding the partner rows below.
-        Route::post('/sponsor-dashboard/groups', [SponsorDashboardController::class, 'storeGroup'])->name('sponsorDashboard.groups.store');
-        Route::post('/sponsor-dashboard/groups/{group}', [SponsorDashboardController::class, 'updateGroup'])->whereNumber('group')->name('sponsorDashboard.groups.update');
-        Route::delete('/sponsor-dashboard/groups/{group}', [SponsorDashboardController::class, 'destroyGroup'])->whereNumber('group')->name('sponsorDashboard.groups.destroy');
-
-        // Whether a partners page shows this group. Publishing a group only
-        // allows it to be shown; this is what puts it on a page.
-        Route::post('/sponsor-dashboard/groups/{group}/place', [SponsorDashboardController::class, 'placeGroup'])->whereNumber('group')->name('sponsorDashboard.groups.place');
-        Route::post('/sponsor-dashboard/pages/{page}/order', [SponsorDashboardController::class, 'reorderPage'])->whereNumber('page')->name('sponsorDashboard.pages.reorder');
-
-        // A partner is a row inside a group, addressed by its position. POST
-        // rather than PATCH because every one of these carries a file upload.
-        Route::post('/sponsor-dashboard/groups/{group}/partners', [SponsorDashboardController::class, 'storePartner'])->whereNumber('group')->name('sponsorDashboard.partners.store');
-        // Before the {index} routes, and {index} is digits-only: otherwise the
-        // literal "order" matches as an index and never reaches this action.
-        Route::post('/sponsor-dashboard/groups/{group}/partners/order', [SponsorDashboardController::class, 'reorderPartners'])->whereNumber('group')->name('sponsorDashboard.partners.reorder');
-        Route::post('/sponsor-dashboard/groups/{group}/partners/{index}', [SponsorDashboardController::class, 'updatePartner'])->whereNumber(['group', 'index'])->name('sponsorDashboard.partners.update');
-        Route::delete('/sponsor-dashboard/groups/{group}/partners/{index}', [SponsorDashboardController::class, 'destroyPartner'])->whereNumber(['group', 'index'])->name('sponsorDashboard.partners.destroy');
-
         Route::get('/master-sheet/sync', [SheetSyncController::class, 'index'])->name('sheetSync.index');
         Route::post('/master-sheet/sync/tabs', [SheetSyncController::class, 'tabs'])->name('sheetSync.tabs');
         Route::post('/master-sheet/sync/sources', [SheetSyncController::class, 'store'])->name('sheetSync.store');
