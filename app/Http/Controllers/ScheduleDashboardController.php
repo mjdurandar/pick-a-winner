@@ -44,6 +44,22 @@ class ScheduleDashboardController extends Controller
 
     public function index(Request $request): Response
     {
+        // Opened from a film: its connected website (the Film Site Check row)
+        // says which site, region and season, so nothing has to be chosen.
+        $film = null;
+        if ($request->filled('film')) {
+            $event = \App\Models\Events::find($request->integer('film'));
+            $check = $event ? \App\Models\FilmSiteCheck::where('event_id', $event->id)->orderBy('id')->first() : null;
+            // The film's website link decides; the check's own address is only
+            // for films whose website has no link yet.
+            $filmSite = $check ? ($this->sites->forUrl($event->film?->website_url) ?? $this->sites->forUrl($check->site_url)) : null;
+
+            if ($filmSite) {
+                $film = ['event_id' => $event->id, 'event_name' => $event->event_name, 'regions' => $check->region, 'season' => $check->season];
+                $request->merge(['site' => $filmSite]);
+            }
+        }
+
         $hasSite = $this->useSite($request, orDefault: true);
 
         $filters = [
@@ -52,9 +68,18 @@ class ScheduleDashboardController extends Controller
             'search' => trim((string) $request->query('search', '')) ?: null,
         ];
 
-        // Without a season the list is every show the tour has ever run. Start
-        // on this year's season when the site has one.
-        if (! $request->has('season') && $hasSite) {
+        if ($film && $hasSite) {
+            // A film across several regions (WAFT ANZ: 'au,new-zealand') lists
+            // the sessions in any of them.
+            $regions = array_values(array_filter(array_map('trim', explode(',', (string) $film['regions']))));
+            $film['region_ids'] = array_values(array_filter(array_map(fn ($r) => $this->termId('region', $r), $regions)));
+            $filters['region'] = $film['region_ids'] ? implode(',', $film['region_ids']) : null;
+            $filters['season'] = $this->termId('season', $film['season']);
+            $film['season_id'] = $filters['season'];
+            $film['steps'] = FilmSetupController::stepsDone($event, $this->sites);
+        } elseif (! $request->has('season') && $hasSite) {
+            // Without a season the list is every show the tour has ever run.
+            // Start on this year's season when the site has one.
             $filters['season'] = $this->termId('season', now()->format('Y'));
         }
 
@@ -79,6 +104,9 @@ class ScheduleDashboardController extends Controller
             'siteError' => $hasSite ? null : $this->siteProblem($request, 'so there is nothing to show'),
             'siteUrl' => $hasSite ? $this->sites->url((string) $this->siteKey) : null,
             'filters' => $filters,
+            // The film this was opened from, if any: the site, region and
+            // season are then fixed to it and the choosers are hidden.
+            'film' => $film,
             // Each is a slow round trip to WordPress, so the page opens at once
             // and these arrive in a second request behind a spinner.
             'taxonomies' => Inertia::defer(fn () => $guard(fn () => $this->cachedTaxonomies(), ['region' => [], 'season' => [], 'area' => []]), 'wordpress'),

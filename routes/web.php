@@ -238,8 +238,17 @@ Route::middleware(['auth', RoleMiddleware::class.':admin'])->group(function () {
 
     // EVENTS ROUTES
     Route::post('/events', [EventsController::class, 'store'])->name('events.store');
-    // One event's own settings page, replacing the edit pop-up.
-    Route::get('/events/{event}', [EventsController::class, 'show'])->name('events.show');
+    // New film and edit film are pages of their own, not pop-ups. /create is
+    // declared before /{event} and {event} is digits-only, so they never collide.
+    Route::get('/events/create', [EventsController::class, 'create'])->name('events.create');
+    Route::get('/events/{event}', [EventsController::class, 'show'])->whereNumber('event')->name('events.show');
+
+    // A film's setup steps after its details: which website it is on, and
+    // filling that website's schedule from the film's master sheet.
+    Route::get('/events/{event}/website/terms', [\App\Http\Controllers\FilmSetupController::class, 'terms'])->whereNumber('event')->name('filmSetup.terms');
+    Route::put('/events/{event}/website', [\App\Http\Controllers\FilmSetupController::class, 'website'])->whereNumber('event')->name('filmSetup.website');
+    Route::get('/events/{event}/schedule-plan', [\App\Http\Controllers\FilmSetupController::class, 'schedulePlan'])->whereNumber('event')->name('filmSetup.schedulePlan');
+    Route::post('/events/{event}/schedule-plan', [\App\Http\Controllers\FilmSetupController::class, 'addToSchedule'])->whereNumber('event')->middleware('throttle:20,1')->name('filmSetup.addToSchedule');
     Route::patch('/events/{event}', [EventsController::class, 'update'])->name('events.update');
     Route::delete('/events/{event}', [EventsController::class, 'destroy'])->name('events.destroy');
 

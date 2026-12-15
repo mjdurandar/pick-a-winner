@@ -54,16 +54,52 @@ class EventsController extends Controller
     }
 
     /**
-     * One event's own settings page, replacing the fifteen-field pop-up.
+     * The page for a new film: the same form as editing one, with nothing
+     * filled in and none of the counts or tools a saved film has.
+     */
+    public function create()
+    {
+        return Inertia::render('EventSettings', [
+            'event' => null,
+            'step' => 'details',
+            'website' => null,
+            'films' => Films::orderBy('name')->get(['id', 'name']),
+            'counts' => [],
+            'defaultCoordinatorPhone' => Events::DEFAULT_COORDINATOR_PHONE,
+            'maxImageKb' => self::MAX_IMAGE_KB,
+        ]);
+    }
+
+    /**
+     * One film's own page, where it is edited (it replaced the edit pop-up).
      *
      * Groups what belongs to an event — what it is, who runs it, how it looks,
      * where it appears — and gathers the tools that were scattered across the
      * event card. Partners are listed but edited on the sponsor dashboard, so
      * there is only ever one place a sponsor changes.
      */
-    public function show(Events $event)
+    public function show(Request $request, Events $event)
     {
+        $step = in_array($request->query('step'), self::STEPS, true) ? $request->query('step') : 'details';
+
+        // Schedule and Partners are edited on their own screens, opened on
+        // this film with the same steps above them — one editor each, not two.
+        if ($step === 'schedule') {
+            return redirect()->route('schedules.index', ['film' => $event->id]);
+        }
+        if ($step === 'partners') {
+            return redirect()->route('sponsorDashboard.index', ['film' => $event->id]);
+        }
+
         return Inertia::render('EventSettings', [
+            'step' => $step,
+            // The film's website is its Film Site Check row; Partners and
+            // Schedules open on it from here.
+            'website' => FilmSetupController::present(
+                $event,
+                \App\Models\FilmSiteCheck::where('event_id', $event->id)->orderBy('id')->first(),
+                app(\App\Services\WordPress\FilmSites::class),
+            ),
             'event' => $event->only([
                 'id', 'event_name', 'film_id', 'event_year', 'event_date', 'event_end_date',
                 'event_country', 'instructions_password', 'event_coordinator',
@@ -84,6 +120,9 @@ class EventsController extends Controller
             'maxImageKb' => self::MAX_IMAGE_KB,
         ]);
     }
+
+    /** The film page's steps, in order. */
+    public const STEPS = ['details', 'website', 'locations', 'schedule', 'partners'];
 
     /** Absolute URL for an uploaded file, or null when it is no longer on disk. */
     private function publicAsset(?string $path): ?string
@@ -164,7 +203,7 @@ class EventsController extends Controller
             $logoPath = 'event_logos/'.$filename;
         }
 
-        Events::create(array_merge(
+        $event = Events::create(array_merge(
             $request->except(['event_banner', 'event_logo']),
             [
                 'event_banner' => $bannerPath,
@@ -177,7 +216,9 @@ class EventsController extends Controller
             ]
         ));
 
-        return redirect()->route('events.index');
+        // On to the next step: connecting the film to its website.
+        return redirect()->route('events.show', ['event' => $event, 'step' => 'website'])
+            ->with('success', "Created {$event->event_name}. Next, connect it to its website.");
     }
 
     /**
@@ -242,7 +283,8 @@ class EventsController extends Controller
 
         $event->update($updateData);
 
-        return redirect()->route('events.index');
+        // Back to the film's own page, where the save was made.
+        return redirect()->route('events.show', ['event' => $event, 'step' => 'details'])->with('success', 'Saved.');
     }
 
     // public function updatePassword(Request $request, Events $event)

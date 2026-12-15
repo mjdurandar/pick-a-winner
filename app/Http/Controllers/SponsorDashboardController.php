@@ -150,6 +150,7 @@ class SponsorDashboardController extends Controller
         // recorded for the film-site check. Reused rather than duplicated.
         $films = DB::table('film_site_checks')
             ->join('events', 'events.id', '=', 'film_site_checks.event_id')
+            ->leftJoin('films', 'films.id', '=', 'events.film_id')
             ->orderBy('events.event_name')
             ->get([
                 'film_site_checks.id',
@@ -158,6 +159,7 @@ class SponsorDashboardController extends Controller
                 'film_site_checks.region',
                 'film_site_checks.season',
                 'events.event_name',
+                'films.website_url',
             ]);
 
         $filters = [
@@ -175,7 +177,9 @@ class SponsorDashboardController extends Controller
         // The film also says which site to be on, so arriving from one lands on
         // its tour rather than on whichever site happens to be listed first.
         if ($film && ! $request->filled('site')) {
-            $request->merge(['site' => $this->sites->forUrl($film->site_url)]);
+            // The film's website link decides; the check's own address is only
+            // for films whose website has no link yet.
+            $request->merge(['site' => $this->sites->forUrl($film->website_url) ?? $this->sites->forUrl($film->site_url)]);
         }
 
         // The dashboard is the one place allowed to fall back to a default: it
@@ -186,7 +190,13 @@ class SponsorDashboardController extends Controller
             // film_site_checks stores slugs ('au', '2026'); the API filters on
             // term ids, so the site's own terms decide the mapping rather than
             // a table of guesses here.
-            $filters['region'] = $this->termId('region', $film->region);
+            // A film across several regions (WAFT ANZ: 'au,new-zealand') shows
+            // the groups tagged with any of them.
+            $regionIds = array_values(array_filter(array_map(
+                fn ($slug) => $this->termId('region', trim($slug)),
+                explode(',', (string) $film->region),
+            )));
+            $filters['region'] = $regionIds ? implode(',', $regionIds) : null;
             $filters['season'] = $this->termId('season', $film->season);
         }
 
@@ -237,6 +247,10 @@ class SponsorDashboardController extends Controller
                 'event_name' => $film->event_name,
                 'region' => $film->region,
                 'season' => $film->season,
+                // For a new group's tags, and the film page's steps above.
+                'region_ids' => array_values(array_filter(array_map('intval', explode(',', (string) $filters['region'])))),
+                'season_id' => $filters['season'] ? (int) $filters['season'] : null,
+                'steps' => FilmSetupController::stepsDone(\App\Models\Events::find($film->event_id), $this->sites),
             ] : null,
             // Region and season terms are reference data that changes once a
             // year at most, and reading them costs two seconds. Cached per

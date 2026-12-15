@@ -10,6 +10,7 @@ class Films extends Model
     use HasFactory;
     protected $fillable = [
         'name',
+        'website_url',
         'country',
         'image',
     ];

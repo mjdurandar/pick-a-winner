@@ -53,6 +53,7 @@ const showForm = ref(false);
 const form = useForm({
     id: null,
     name: '',
+    website_url: '',
     image: null,          // File, only when a new one is chosen
     remove_image: false,
 });
@@ -130,6 +131,7 @@ function openEditModal(brand) {
     resetForm();
     form.id = brand.id;
     form.name = brand.name;
+    form.website_url = brand.website_url ?? '';
     existingImage.value = brand.image_url;
     showForm.value = true;
 }
@@ -146,7 +148,8 @@ function saveBrand() {
     // A file can only travel as multipart form data, and PHP only reads that on
     // a POST — so an edit goes as POST with the method spoofed to PATCH.
     const payload = (data) => {
-        const out = { name: data.name };
+        // Always sent, even blank, so clearing the link clears it.
+        const out = { name: data.name, website_url: data.website_url ?? '' };
         if (data.image) out.image = data.image;
         if (isEditing.value) {
             out._method = 'PATCH';
@@ -277,6 +280,14 @@ onUnmounted(() => setPreview(null));
                                 </p>
                             </div>
 
+                            <!-- The link is what a film's Schedules and Partners match on. -->
+                            <div class="min-w-0 text-xs">
+                                <a v-if="brand.website_url" :href="brand.website_url" target="_blank" rel="noopener" class="block truncate font-semibold text-[#0B7A8A] underline">{{ brand.website_url.replace(/^https?:\/\//, '') }}</a>
+                                <p v-else class="font-semibold text-amber-700">No link yet</p>
+                                <p v-if="brand.site_label" class="mt-0.5 text-emerald-700">Connected — Schedules and Partners can use it</p>
+                                <p v-else-if="brand.website_url" class="mt-0.5 text-gray-500">This app has no access to this site yet</p>
+                            </div>
+
                             <div v-if="isAdmin" class="mt-auto flex items-center gap-2 pt-1">
                                 <button
                                     type="button" @click="openEditModal(brand)"
@@ -305,6 +316,17 @@ onUnmounted(() => setPreview(null));
                         :class="form.errors.name ? 'border-red-400 focus:border-red-400' : 'border-gray-300 focus:border-[#16C3D9]'"
                     />
                     <span v-if="form.errors.name" class="mt-1 block text-xs font-semibold text-red-700">{{ form.errors.name }}</span>
+                </label>
+
+                <label class="block">
+                    <span class="text-xs font-bold text-gray-600">Link</span>
+                    <input
+                        v-model="form.website_url" type="text" inputmode="url" maxlength="255" placeholder="https://womensadventurefilmtour.com"
+                        class="mt-1 w-full rounded-lg text-sm focus:ring-[#16C3D9]"
+                        :class="form.errors.website_url ? 'border-red-400 focus:border-red-400' : 'border-gray-300 focus:border-[#16C3D9]'"
+                    />
+                    <span v-if="form.errors.website_url" class="mt-1 block text-xs font-semibold text-red-700">{{ form.errors.website_url }}</span>
+                    <span v-else class="mt-1 block text-xs text-gray-500">The site's address. A film on this website opens its Schedules and Partners on this site.</span>
                 </label>
 
                 <div>

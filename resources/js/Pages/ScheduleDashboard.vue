@@ -1,6 +1,8 @@
 <script setup>
 import { ref, reactive, computed, watch, onUnmounted } from 'vue';
-import { Head, router, usePage, useForm } from '@inertiajs/vue3';
+import { Head, Link, router, usePage, useForm } from '@inertiajs/vue3';
+import FilmStepper from '@/Components/FilmStepper.vue';
+import SchedulePlanPanel from '@/Components/SchedulePlanPanel.vue';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import Modal from '@/Components/Modal.vue';
 import MapPinPicker from '@/Components/MapPinPicker.vue';
@@ -19,6 +21,8 @@ const props = defineProps({
     siteError: { type: String, default: null },
     siteUrl: { type: String, default: null },
     filters: { type: Object, default: () => ({ region: null, season: null, search: null }) },
+    // Opened from a film: its website, region and season are fixed to it.
+    film: { type: Object, default: null },
     taxonomies: { type: Object, default: () => ({ region: [], season: [], area: [] }) },
     writable: { type: Boolean, default: false },
     fields: { type: [Object, Array], default: () => ({}) },
@@ -57,6 +61,9 @@ const search = ref(props.filters.search ?? '');
 function reload() {
     loadingWhat.value = 'Loading the schedule…';
     router.get(route('schedules.index'), {
+        // A film's schedule stays the film's: the server re-reads its
+        // website, region and season from the film every time.
+        film: props.film?.event_id || undefined,
         site: currentSite.value || undefined,
         region: region.value || undefined,
         // Sent even when empty: "All seasons" is a choice, not a missing value.
@@ -328,7 +335,9 @@ function openNew() {
     form.reset();
     form.clearErrors();
     // Start from what is being looked at: a new 2026 Australia show most likely.
-    form.region = region.value || '';
+    // From a film: its (first) region. A film across several regions filters
+    // on all of them, which is not one a session can be in.
+    form.region = props.film ? (props.film.region_ids?.[0] ?? '') : (region.value || '');
     form.season = season.value || '';
     form.published = true;
     resetExtras();
@@ -626,12 +635,13 @@ async function trash() {
         <template #header>
             <div class="flex flex-wrap items-end gap-4">
                 <div class="min-w-0 flex-1">
-                    <p class="truncate text-xs font-semibold text-gray-500">
+                    <Link v-if="film" :href="route('events.index')" class="text-xs font-semibold text-gray-500 hover:text-gray-700">&larr; Films</Link>
+                    <p v-else class="truncate text-xs font-semibold text-gray-500">
                         <span v-if="siteLabel">{{ siteLabel }} · </span>
                         <template v-if="loaded">{{ sessions.length }} session{{ sessions.length === 1 ? '' : 's' }}</template>
                         <template v-else-if="!siteError">loading…</template>
                     </p>
-                    <h2 class="truncate text-2xl font-extrabold tracking-tight text-gray-900">Schedules</h2>
+                    <h2 class="truncate text-2xl font-extrabold tracking-tight text-gray-900">{{ film ? film.event_name : 'Schedules' }}</h2>
                 </div>
 
                 <span
@@ -653,6 +663,9 @@ async function trash() {
         </template>
 
         <div class="mx-auto max-w-full space-y-4 px-4 py-6 sm:px-6 lg:px-8">
+            <!-- Opened from a film: this is its Schedule step. -->
+            <FilmStepper v-if="film" :event-id="film.event_id" current="schedule" :done="film.steps ?? {}" />
+
             <div v-if="flash.success" class="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
                 {{ flash.success }}
             </div>
@@ -660,8 +673,29 @@ async function trash() {
                 {{ flash.error }}
             </div>
 
+            <!-- Opened from a film: no choosing, the film says which -->
+            <div v-if="film" class="flex flex-wrap items-center gap-3 rounded-xl bg-white p-4 shadow-card">
+                <p class="min-w-0 flex-1 text-sm text-gray-700">
+                    Sessions on <b>{{ siteLabel || 'the website' }}</b> in
+                    <b>{{ film.regions }}</b> / <b>{{ film.season }}</b>
+                    <span v-if="loaded" class="text-gray-500">· {{ sessions.length }} session{{ sessions.length === 1 ? '' : 's' }}</span>
+                </p>
+                <input
+                    v-model="search" type="search" placeholder="Town or venue…" aria-label="Search sessions"
+                    class="h-10 w-56 rounded-lg border-gray-200 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]"
+                />
+                <Link :href="route('schedules.index')" class="text-xs font-semibold text-[#0B7A8A] underline">See every schedule</Link>
+            </div>
+
+            <!-- The master sheet against this schedule, from the film page. -->
+            <SchedulePlanPanel
+                v-if="film && loaded && writable && !siteError && !loadError"
+                :event-id="film.event_id" :site-label="siteLabel || 'the website'"
+                @added="router.reload({ only: ['sessions', 'loadError'] })"
+            />
+
             <!-- Site and filters -->
-            <div class="grid gap-3 rounded-xl bg-white p-4 shadow-card sm:grid-cols-2 lg:grid-cols-4">
+            <div v-else-if="!film" class="grid gap-3 rounded-xl bg-white p-4 shadow-card sm:grid-cols-2 lg:grid-cols-4">
                 <label class="block">
                     <span class="mb-1 block text-xs font-bold text-gray-600">Film site</span>
                     <select
@@ -808,6 +842,13 @@ async function trash() {
                     </template>
                 </section>
             </template>
+
+            <!-- A film's steps: back to its master sheet, on to its partners. -->
+            <div v-if="film" class="flex flex-wrap items-center justify-end gap-3">
+                <Link :href="route('events.show', { event: film.event_id, step: 'locations' })" class="mr-auto text-sm font-semibold text-gray-600 hover:text-gray-900">&larr; Locations</Link>
+                <Link :href="route('sponsorDashboard.index', { film: film.event_id })" class="h-10 rounded-lg border border-gray-200 bg-white px-4 text-sm font-semibold leading-10 text-gray-700 hover:bg-gray-50">Not now</Link>
+                <Link :href="route('sponsorDashboard.index', { film: film.event_id })" class="h-10 rounded-lg bg-[#16C3D9] px-4 text-sm font-bold leading-10 text-[#06242A] hover:brightness-105">Next: Partners &rarr;</Link>
+            </div>
         </div>
 
         <!-- New / edit -->

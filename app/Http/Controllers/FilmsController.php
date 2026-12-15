@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\Films;
+use App\Services\FilmSiteComparisonService;
+use App\Services\WordPress\FilmSites;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Str;
@@ -22,12 +24,16 @@ class FilmsController extends Controller
     /**
      * Display a listing of the resource.
      */
-    public function index()
+    public function index(FilmSites $sites)
     {
         return Inertia::render('Films', [
             'films' => Films::withCount('events')->orderBy('name')->get()->map(fn (Films $film) => [
                 'id' => $film->id,
                 'name' => $film->name,
+                'website_url' => $film->website_url,
+                // Which film site the link is, if this app can reach it: that
+                // is what a film's Schedules and Partners open on.
+                'site_label' => ($key = $sites->forUrl($film->website_url)) ? $sites->label($key) : null,
                 'image_url' => $this->publicAsset($film->image),
                 'events_count' => $film->events_count,
             ]),
@@ -52,12 +58,14 @@ class FilmsController extends Controller
     {
         $request->validate([
             'name' => 'required|string|max:255|unique:films,name',
+            'website_url' => $this->urlRule(),
             'country' => 'nullable|string|max:255',
             'image' => $this->imageRule(),
         ], $this->imageMessages());
 
         $data = [
             'name' => $request->name,
+            'website_url' => $this->cleanUrl($request->input('website_url')),
             'country' => $request->country,
         ];
 
@@ -77,12 +85,18 @@ class FilmsController extends Controller
     {
         $request->validate([
             'name' => 'required|string|max:255|unique:films,name,'.$film->id,
+            'website_url' => $this->urlRule(),
             'country' => 'nullable|string|max:255',
             'image' => $this->imageRule(),
             'remove_image' => 'nullable|boolean',
         ], $this->imageMessages());
 
         $data = ['name' => $request->name];
+
+        // Only when the form sent it, like the country below.
+        if ($request->has('website_url')) {
+            $data['website_url'] = $this->cleanUrl($request->input('website_url'));
+        }
 
         // The form does not send a country, and saving a name should not blank
         // one that is already there.
@@ -122,6 +136,17 @@ class FilmsController extends Controller
         return redirect()->route('films.index')->with('success', 'Film deleted successfully.');
     }
 
+    private function urlRule(): string
+    {
+        return 'nullable|string|max:255|regex:/^(https?:\/\/)?[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i';
+    }
+
+    /** "womensadventurefilmtour.com/sessions" -> "https://womensadventurefilmtour.com". */
+    private function cleanUrl(?string $url): ?string
+    {
+        return blank($url) ? null : app(FilmSiteComparisonService::class)->normaliseSiteUrl((string) $url);
+    }
+
     private function imageRule(): string
     {
         return 'nullable|image|mimes:jpeg,png,jpg,gif,webp|max:'.self::MAX_IMAGE_KB;
@@ -133,6 +158,7 @@ class FilmsController extends Controller
         $mb = rtrim(rtrim(number_format(self::MAX_IMAGE_KB / 1024, 1), '0'), '.');
 
         return [
+            'website_url.regex' => 'That does not look like a website address, e.g. https://womensadventurefilmtour.com.',
             'image.max' => "That image is too large. The limit is {$mb} MB — try resizing it or exporting at a lower quality.",
             'image.image' => 'That is not an image file. Use a JPG, PNG, GIF or WebP.',
             'image.mimes' => 'That image must be a JPG, PNG, GIF or WebP.',

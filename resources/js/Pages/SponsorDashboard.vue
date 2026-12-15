@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, watch, onUnmounted } from 'vue';
 import { Head, Link, router, usePage } from '@inertiajs/vue3';
+import FilmStepper from '@/Components/FilmStepper.vue';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import Modal from '@/Components/Modal.vue';
 import Swal from 'sweetalert2';
@@ -75,6 +76,8 @@ const search = ref(props.filters.search ?? '');
 function reload() {
     loadingWhat.value = 'Loading partners…';
     router.get(route('sponsorDashboard.index'), {
+        // A film's partners stay the film's while searching.
+        film: props.film?.event_id || undefined,
         site: currentSite.value || undefined,
         region: region.value || undefined,
         season: season.value || undefined,
@@ -219,7 +222,14 @@ function removePartner(group, partner) {
 
 const showNewGroup = ref(false);
 const showPageOrder = ref(false);
-const blankGroup = () => ({ title: '', heading: '', status: 'draft', regions: [], seasons: [] });
+// Opened from a film, a new group starts tagged with its regions and season.
+const blankGroup = () => ({
+    title: '',
+    heading: '',
+    status: 'draft',
+    regions: [...(props.film?.region_ids ?? [])],
+    seasons: props.film?.season_id ? [props.film.season_id] : [],
+});
 const newGroup = ref(blankGroup());
 
 function openNewGroup() {
@@ -539,7 +549,8 @@ function deleteGroup(group) {
         <template #header>
             <div class="flex flex-wrap items-end gap-4">
                 <div class="min-w-0 flex-1">
-                    <p class="truncate text-xs font-semibold text-gray-500">
+                    <Link v-if="film" :href="route('events.index')" class="text-xs font-semibold text-gray-500 hover:text-gray-700">&larr; Films</Link>
+                    <p v-else class="truncate text-xs font-semibold text-gray-500">
                         <span v-if="siteLabel">{{ siteLabel }} · </span>
                         <template v-if="loaded">
                             {{ groups.length }} group{{ groups.length === 1 ? '' : 's' }},
@@ -547,7 +558,7 @@ function deleteGroup(group) {
                         </template>
                         <template v-else-if="!siteError">loading…</template>
                     </p>
-                    <h2 class="truncate text-2xl font-extrabold tracking-tight text-gray-900">Partners</h2>
+                    <h2 class="truncate text-2xl font-extrabold tracking-tight text-gray-900">{{ film ? film.event_name : 'Partners' }}</h2>
                 </div>
 
                 <!-- Three states, not two: unconfigured is neither live nor mock,
@@ -576,6 +587,9 @@ function deleteGroup(group) {
         </template>
 
         <div class="mx-auto max-w-full space-y-4 px-4 py-6 sm:px-6 lg:px-8">
+            <!-- Opened from a film: this is its Partners step. -->
+            <FilmStepper v-if="film" :event-id="film.event_id" current="partners" :done="film.steps ?? {}" />
+
             <div v-if="flash.success" class="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
                 {{ flash.success }}
             </div>
@@ -589,7 +603,7 @@ function deleteGroup(group) {
                  belongs to whichever one is selected. -->
             <!-- A dropdown rather than a row of buttons: there is one of these
                  per tour, and the row would not survive many more of them. -->
-            <div v-if="connections.length > 1" class="flex flex-wrap items-end gap-x-4 gap-y-2 rounded-xl bg-white p-4 shadow-card">
+            <div v-if="connections.length > 1 && !film" class="flex flex-wrap items-end gap-x-4 gap-y-2 rounded-xl bg-white p-4 shadow-card">
                 <label class="block w-full sm:w-80">
                     <span class="mb-1 block text-xs font-bold text-gray-600">Film site</span>
                     <select
@@ -629,18 +643,16 @@ function deleteGroup(group) {
                 </p>
             </div>
 
-            <!-- Arrived from a film. Say so plainly, including that a film is
-                 not what the film sites actually tag partners by. -->
-            <div v-if="film" class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#BFEAF2] bg-[#ECFAFD] px-4 py-3">
-                <p class="text-sm text-[#0B5563]">
-                    Showing partners for <strong>{{ film.event_name }}</strong> — everything tagged
-                    <strong>{{ film.region }}</strong> / <strong>{{ film.season }}</strong>, which is how the film site
-                    groups them.
+            <!-- Arrived from a film: no choosing, the film says which site,
+                 regions and season. The film sites tag partners by those, not
+                 by film, so they are named here. -->
+            <div v-if="film" class="flex flex-wrap items-center gap-3 rounded-xl bg-white px-4 py-3 shadow-card">
+                <p class="min-w-0 flex-1 text-sm text-gray-700">
+                    Partners on <b>{{ siteLabel || 'the website' }}</b> tagged
+                    <b>{{ film.region }}</b> / <b>{{ film.season }}</b>
+                    <span v-if="loaded" class="text-gray-500">· {{ groups.length }} group{{ groups.length === 1 ? '' : 's' }}, {{ totalPartners }} partner{{ totalPartners === 1 ? '' : 's' }}</span>
                 </p>
-                <div class="flex items-center gap-3">
-                    <Link :href="route('events.show', { event: film.event_id })" class="text-xs font-semibold text-[#0B7A8A] underline">Back to the film</Link>
-                    <button type="button" @click="clearFilm" class="text-xs font-semibold text-gray-600 underline">Show all partners</button>
-                </div>
+                <button type="button" @click="clearFilm" class="text-xs font-semibold text-[#0B7A8A] underline">See every partner group</button>
             </div>
 
             <!-- ============================================================
@@ -671,7 +683,8 @@ function deleteGroup(group) {
                             <span class="sr-only">Search groups</span>
                             <input v-model="search" type="search" placeholder="Search groups" class="w-full border-0 bg-transparent p-0 text-sm focus:ring-0" />
                         </label>
-                        <div class="grid grid-cols-2 gap-2">
+                        <!-- A film fixes the region and season; no need to choose. -->
+                        <div v-if="!film" class="grid grid-cols-2 gap-2">
                             <select v-model="region" class="h-9 w-full rounded-lg border-gray-200 text-xs focus:border-[#16C3D9] focus:ring-[#16C3D9]" aria-label="Region">
                                 <option value="">All regions</option>
                                 <option v-for="t in taxonomies.region" :key="t.id" :value="t.id">{{ t.name }}</option>
@@ -950,9 +963,14 @@ function deleteGroup(group) {
                 </div>
             </div>
 
+            <div v-if="film" class="flex flex-wrap items-center justify-end gap-3">
+                <Link :href="route('events.show', { event: film.event_id, step: 'schedule' })" class="mr-auto text-sm font-semibold text-gray-600 hover:text-gray-900">&larr; Schedule</Link>
+                <Link :href="route('events.index')" class="h-10 rounded-lg bg-[#16C3D9] px-4 text-sm font-bold leading-10 text-[#06242A] hover:brightness-105">Done — back to Films</Link>
+            </div>
+
             <!-- How this maps to the site, stated rather than assumed. Last,
                  because it is read once and then never again. -->
-            <details class="rounded-xl bg-white shadow-card p-4">
+            <details v-if="!film" class="rounded-xl bg-white shadow-card p-4">
                 <summary class="cursor-pointer text-sm font-semibold text-gray-700">How partners pages are put together</summary>
                 <p class="mt-2 text-sm text-gray-600">
                     A partners page is built from <strong>groups</strong> — one per tier, per region, per season. A
