@@ -322,6 +322,10 @@ Route::middleware(['auth', RoleMiddleware::class.':admin'])->group(function () {
         ->middleware('log.exports')
         ->name('newsletterResubscribes.download');
 
+    // The Tools menu link: opens the report on the most recent event.
+    Route::get('/newsletter-resubscribes', [NewsletterResubscribeReportController::class, 'start'])
+        ->name('newsletterResubscribes.start');
+
     // Declared after /download so the literal segment wins; whereNumber keeps the
     // two from overlapping either way.
     Route::get('/newsletter-resubscribes/{event}', [NewsletterResubscribeReportController::class, 'index'])

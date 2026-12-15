@@ -6,6 +6,7 @@ use App\Models\Events;
 use App\Models\Location;
 use App\Models\NewsletterResubscribeAttempt;
 use Illuminate\Contracts\Database\Eloquent\Builder;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -30,6 +31,24 @@ class NewsletterResubscribeReportController extends Controller
         'blocked' => NewsletterResubscribeAttempt::BLOCKED_COMPLIANCE,
         'failed' => NewsletterResubscribeAttempt::FAILED,
     ];
+
+    /**
+     * The Tools menu link, which cannot name an event: open the report on the
+     * event with the latest resubscribe attempt, else the newest enabled event.
+     */
+    public function start(): RedirectResponse
+    {
+        $eventId = NewsletterResubscribeAttempt::whereNotNull('event_id')
+            ->latest('id')
+            ->value('event_id')
+            ?? Events::orderByDesc('is_enabled')->orderByDesc('id')->value('id');
+
+        if (! $eventId) {
+            return redirect()->route('dashboard')->with('error', 'There are no events to report on yet.');
+        }
+
+        return redirect()->route('newsletterResubscribes.index', ['event' => $eventId]);
+    }
 
     /**
      * The on-screen report for one event, or for every event of its film.
@@ -87,6 +106,13 @@ class NewsletterResubscribeReportController extends Controller
                 ->orderBy('name')
                 ->get(['id', 'name']),
             'siblingEventCount' => count($this->scopedEventIds($event, 'film')),
+            // For the event picker: enabled first, newest first.
+            'events' => Events::orderByDesc('is_enabled')->orderByDesc('id')
+                ->get(['id', 'event_name', 'is_enabled'])
+                ->map(fn (Events $e) => [
+                    'id' => $e->id,
+                    'name' => $e->event_name.($e->is_enabled ? '' : ' (disabled)'),
+                ]),
             'attempts' => $attempts,
             'queueBacklog' => $this->queueBacklog(),
         ]);

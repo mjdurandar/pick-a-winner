@@ -14,6 +14,7 @@ const props = defineProps({
     breakdownBy: { type: String, default: 'location' },
     locations: { type: Array, default: () => [] },
     siblingEventCount: { type: Number, default: 1 },
+    events: { type: Array, default: () => [] },
     attempts: { type: Object, default: () => ({ data: [], links: [] }) },
     queueBacklog: { type: Object, default: () => ({ pending: 0, failed: 0 }) },
 });
@@ -57,6 +58,14 @@ watch(query, debouncedReload);
 watch(scope, () => {
     if (scope.value === 'film') locationId.value = '';
 });
+
+// Another event's report. Filters are dropped: the location list and the
+// search belong to the event being left.
+const switchEvent = (id) => {
+    if (!id || Number(id) === props.event.id) return;
+    debouncedReload.cancel();
+    router.get(route('newsletterResubscribes.index', { event: id }), { scope: scope.value });
+};
 
 const resetFilters = () => {
     report.value = '';
@@ -226,6 +235,19 @@ const goToPage = (url) => {
                                     <Icon name="file-csv" class="mr-1" /> Export CSV
                                 </button>
                             </div>
+                        </div>
+
+                        <!-- Which event; the Tools menu opens on the most recent one -->
+                        <div v-if="events.length > 1" class="mb-4">
+                            <label for="resub-event" class="block text-xs font-medium text-gray-600 mb-1">Event</label>
+                            <select
+                                id="resub-event"
+                                :value="event.id"
+                                @change="switchEvent($event.target.value)"
+                                class="border rounded px-3 py-2 text-sm min-w-[260px]"
+                            >
+                                <option v-for="e in events" :key="e.id" :value="e.id">{{ e.name }}</option>
+                            </select>
                         </div>
 
                         <!-- Event vs whole film -->

@@ -71,7 +71,7 @@ const toolGroups = computed(() => [
             { label: 'MC Sync', route: 'sheetSync.index', show: canManageMasterSheet.value, badge: reviewCount.value, tone: 'warn' },
             { label: 'MC Import', route: 'mailchimpImport.index', show: isAdmin.value },
             { label: 'MC Dashboard', route: 'mcDashboard.index', show: isStaff.value },
-            { label: 'Resubscribes', route: 'newsletterResubscribes.index', show: isAdmin.value },
+            { label: 'Resubscribes', route: 'newsletterResubscribes.start', current: 'newsletterResubscribes.*', show: isAdmin.value },
         ],
     },
     {
@@ -209,7 +209,7 @@ const isCurrent = (name) => {
                                                 v-for="item in group.items" :key="item.route"
                                                 :href="href(item.route) ?? '#'"
                                                 class="flex items-center gap-2 rounded-lg px-2 py-2 text-sm font-medium"
-                                                :class="isCurrent(item.route)
+                                                :class="isCurrent(item.current ?? item.route)
                                                     ? 'bg-[#ECFAFD] text-[#0B7A8A]'
                                                     : 'text-gray-800 hover:bg-gray-50'"
                                             >
@@ -309,7 +309,7 @@ const isCurrent = (name) => {
                         <ResponsiveNavLink
                             v-for="item in group.items" :key="item.route"
                             :href="href(item.route) ?? '#'"
-                            :active="isCurrent(item.route)"
+                            :active="isCurrent(item.current ?? item.route)"
                         >
                             {{ item.label }}
                             <span
