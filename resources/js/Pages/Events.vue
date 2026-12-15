@@ -289,15 +289,18 @@ const goToSignUpForm = (eventId) => {
                         </p>
 
                         <div class="mt-auto flex items-center gap-2 pt-1">
+                            <!-- Admins reach the master sheet through Edit (its Locations
+                                 step). Hosts can't open the film page, so they keep this. -->
                             <button
+                                v-if="userRole !== 'admin'"
                                 type="button" @click="openSheetsModal(event)"
                                 class="h-10 flex-1 rounded-lg bg-[#16C3D9] px-3 text-sm font-bold text-[#06242A] hover:brightness-105"
                             >Master Sheet</button>
                             <!-- Admin only: editing a film is, on the server. -->
                             <Link
-                                v-if="userRole === 'admin'"
+                                v-else
                                 :href="route('events.show', { event: event.id })"
-                                class="h-10 rounded-lg border border-gray-200 px-3 text-sm font-semibold leading-10 text-gray-700 hover:bg-gray-50"
+                                class="h-10 flex-1 rounded-lg bg-[#16C3D9] px-3 text-center text-sm font-bold leading-10 text-[#06242A] hover:brightness-105"
                             >Edit</Link>
 
                             <Dropdown align="right" width="56">
