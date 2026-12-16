@@ -186,6 +186,9 @@ class SponsorDashboardController extends Controller
         // only reads, and it has to render something to pick a site from.
         $hasSite = $this->useSite($request, orDefault: true);
 
+        // The film's season tags a new group; worked out on every visit, as a
+        // search reload sends the regions back but never a season.
+        $filmSeasonId = $film && $hasSite ? $this->termId('season', $film->season) : null;
         if ($film && ! $filters['region'] && ! $filters['season'] && $hasSite) {
             // film_site_checks stores slugs ('au', '2026'); the API filters on
             // term ids, so the site's own terms decide the mapping rather than
@@ -197,7 +200,8 @@ class SponsorDashboardController extends Controller
                 explode(',', (string) $film->region),
             )));
             $filters['region'] = $regionIds ? implode(',', $regionIds) : null;
-            $filters['season'] = $this->termId('season', $film->season);
+            // Every season, not only the film's: what is on a partners page now
+            // can still be last season's group. The page's filters narrow it.
         }
 
         // Each of these is a round trip to WordPress taking a second or more,
@@ -249,7 +253,7 @@ class SponsorDashboardController extends Controller
                 'season' => $film->season,
                 // For a new group's tags, and the film page's steps above.
                 'region_ids' => array_values(array_filter(array_map('intval', explode(',', (string) $filters['region'])))),
-                'season_id' => $filters['season'] ? (int) $filters['season'] : null,
+                'season_id' => $filmSeasonId ?? ($filters['season'] ? (int) $filters['season'] : null),
                 'steps' => FilmSetupController::stepsDone(\App\Models\Events::find($film->event_id), $this->sites),
             ] : null,
             // Region and season terms are reference data that changes once a

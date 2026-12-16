@@ -124,7 +124,47 @@ function filterByFilm(film) {
     router.get(route('sponsorDashboard.index'), { film: film.event_id }, { preserveScroll: true });
 }
 
-const totalPartners = computed(() => props.groups.reduce((n, g) => n + g.partners.length, 0));
+/* -- a film's groups: which to show ----------------------------------------- */
+// From a film, the server sends every group tagged with the film's regions, in
+// any season. These narrow it down. On a page is the default: what the
+// public sees now, even if it is last season's group.
+
+const SHOW = [
+    { key: 'on_page', label: 'On a page' },
+    { key: 'not_on_page', label: 'Not on a page' },
+    { key: 'publish', label: 'Published' },
+    { key: 'draft', label: 'Drafts' },
+    { key: 'all', label: 'All groups' },
+];
+const showFilter = ref('on_page');
+const regionFilter = ref('');
+const seasonFilter = ref('');
+
+const filmRegions = computed(() => (props.film?.region_ids ?? []).map((id) => ({ id, name: termName('region', id) })));
+const groupSeasons = computed(() => {
+    const ids = new Set(props.groups.flatMap((g) => g.seasons));
+    if (props.film?.season_id) ids.add(props.film.season_id);
+    return [...ids].map((id) => ({ id, name: termName('season', id) }))
+        .sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true }));
+});
+
+const shownGroups = computed(() => {
+    if (!props.film) return props.groups;
+
+    return props.groups.filter((g) => {
+        const onPage = pagesShowing(g).length > 0;
+        if (showFilter.value === 'on_page' && !onPage) return false;
+        if (showFilter.value === 'not_on_page' && onPage) return false;
+        if (showFilter.value === 'publish' && g.status !== 'publish') return false;
+        if (showFilter.value === 'draft' && g.status === 'publish') return false;
+        if (regionFilter.value && !g.regions.includes(Number(regionFilter.value))) return false;
+        if (seasonFilter.value && !g.seasons.includes(Number(seasonFilter.value))) return false;
+
+        return true;
+    });
+});
+
+const totalPartners = computed(() => shownGroups.value.reduce((n, g) => n + g.partners.length, 0));
 
 // -- adding a partner to a group --------------------------------------------
 
@@ -472,9 +512,9 @@ function toggleStatus(group) {
 const selectedId = ref(null);
 
 const selected = computed(() =>
-    props.groups.find((g) => g.id === selectedId.value) ?? props.groups[0] ?? null);
+    shownGroups.value.find((g) => g.id === selectedId.value) ?? shownGroups.value[0] ?? null);
 
-watch(() => props.groups, (groups) => {
+watch(shownGroups, (groups) => {
     if (!groups.some((g) => g.id === selectedId.value)) {
         selectedId.value = groups[0]?.id ?? null;
     }
@@ -657,9 +697,11 @@ function deleteGroup(group) {
                  by film, so they are named here. -->
             <div v-if="film" class="flex flex-wrap items-center gap-3 rounded-xl bg-white px-4 py-3 shadow-card">
                 <p class="min-w-0 flex-1 text-sm text-gray-700">
-                    Partners on <b>{{ siteLabel || 'the website' }}</b> tagged
-                    <b>{{ film.region }}</b> / <b>{{ film.season }}</b>
-                    <span v-if="loaded" class="text-gray-500">· {{ groups.length }} group{{ groups.length === 1 ? '' : 's' }}, {{ totalPartners }} partner{{ totalPartners === 1 ? '' : 's' }}</span>
+                    Partner groups on <b>{{ siteLabel || 'the website' }}</b>:
+                    <b>{{ SHOW.find((o) => o.key === showFilter).label.toLowerCase() }}</b>, in
+                    <b>{{ regionFilter ? termName('region', Number(regionFilter)) : filmRegions.map((r) => r.name).join(', ') }}</b>,
+                    <b>{{ seasonFilter ? termName('season', Number(seasonFilter)) : 'any season' }}</b>
+                    <span v-if="loaded" class="text-gray-500">· {{ shownGroups.length }} of {{ groups.length }} group{{ groups.length === 1 ? '' : 's' }}, {{ totalPartners }} partner{{ totalPartners === 1 ? '' : 's' }}</span>
                 </p>
                 <button type="button" @click="clearFilm" class="text-xs font-semibold text-[#0B7A8A] underline">See every partner group</button>
             </div>
@@ -692,8 +734,21 @@ function deleteGroup(group) {
                             <span class="sr-only">Search groups</span>
                             <input v-model="search" type="search" placeholder="Search groups" class="w-full border-0 bg-transparent p-0 text-sm focus:ring-0" />
                         </label>
-                        <!-- A film fixes the region and season; no need to choose. -->
-                        <div v-if="!film" class="grid grid-cols-2 gap-2">
+                        <!-- A film fixes the site and its regions; these only narrow them. -->
+                        <div v-if="film" class="grid grid-cols-2 gap-2">
+                            <select v-model="showFilter" class="col-span-2 h-9 w-full rounded-lg border-gray-200 text-xs font-semibold focus:border-[#16C3D9] focus:ring-[#16C3D9]" aria-label="Show">
+                                <option v-for="o in SHOW" :key="o.key" :value="o.key">{{ o.label }}</option>
+                            </select>
+                            <select v-model="regionFilter" class="h-9 w-full rounded-lg border-gray-200 text-xs focus:border-[#16C3D9] focus:ring-[#16C3D9]" aria-label="Region">
+                                <option value="">All film regions</option>
+                                <option v-for="r in filmRegions" :key="r.id" :value="r.id">{{ r.name }}</option>
+                            </select>
+                            <select v-model="seasonFilter" class="h-9 w-full rounded-lg border-gray-200 text-xs focus:border-[#16C3D9] focus:ring-[#16C3D9]" aria-label="Season">
+                                <option value="">Any season</option>
+                                <option v-for="t in groupSeasons" :key="t.id" :value="t.id">{{ t.name }}{{ t.id === film.season_id ? ' (this film)' : '' }}</option>
+                            </select>
+                        </div>
+                        <div v-else class="grid grid-cols-2 gap-2">
                             <select v-model="region" class="h-9 w-full rounded-lg border-gray-200 text-xs focus:border-[#16C3D9] focus:ring-[#16C3D9]" aria-label="Region">
                                 <option value="">All regions</option>
                                 <option v-for="t in taxonomies.region" :key="t.id" :value="t.id">{{ t.name }}</option>
@@ -707,7 +762,7 @@ function deleteGroup(group) {
 
                     <div class="max-h-[340px] overflow-y-auto lg:max-h-[min(70vh,780px)]">
                         <button
-                            v-for="group in groups" :key="group.id" type="button"
+                            v-for="group in shownGroups" :key="group.id" type="button"
                             @click="selectGroup(group)"
                             class="grid w-full gap-0.5 border-b border-l-[3px] border-gray-100 px-3 py-2.5 text-left last:border-b-0"
                             :class="selected && group.id === selected.id
@@ -724,6 +779,11 @@ function deleteGroup(group) {
                                 <span class="shrink-0 rounded border border-gray-200 bg-gray-50 px-1.5 text-[11px] tabular-nums text-gray-600">{{ group.partners.length }}</span>
                             </span>
                             <span class="truncate text-[11px] text-gray-400">{{ group.title }}</span>
+                            <span class="flex flex-wrap gap-1">
+                                <span v-for="id in group.regions" :key="`r${id}`" class="rounded bg-gray-100 px-1.5 text-[10.5px] font-semibold text-gray-600">{{ termName('region', id) }}</span>
+                                <span v-for="id in group.seasons" :key="`s${id}`" class="rounded px-1.5 text-[10.5px] font-semibold" :class="film && id === film.season_id ? 'bg-[#ECFAFD] text-[#0B7A8A]' : 'bg-gray-100 text-gray-500'">{{ termName('season', id) }}</span>
+                                <span v-if="!group.seasons.length" class="rounded bg-gray-100 px-1.5 text-[10.5px] text-gray-400">no season</span>
+                            </span>
                             <span class="truncate text-[11px]">
                                 <span v-if="pagesShowing(group).length" class="text-gray-500">
                                     on {{ pagesShowing(group).length }} page{{ pagesShowing(group).length === 1 ? '' : 's' }}
@@ -732,8 +792,9 @@ function deleteGroup(group) {
                             </span>
                         </button>
 
-                        <p v-if="!groups.length" class="px-4 py-12 text-center text-sm text-gray-400">
+                        <p v-if="!shownGroups.length" class="px-4 py-12 text-center text-sm text-gray-400">
                             No partner groups match these filters.
+                            <button v-if="film && showFilter !== 'all'" type="button" @click="showFilter = 'all'" class="mt-1 block w-full font-semibold text-[#0B7A8A] underline">Show all groups</button>
                         </p>
                     </div>
                 </div>
