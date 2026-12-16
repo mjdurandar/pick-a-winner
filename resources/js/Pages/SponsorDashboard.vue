@@ -126,17 +126,20 @@ function filterByFilm(film) {
 
 /* -- a film's groups: which to show ----------------------------------------- */
 // From a film, the server sends every group tagged with the film's regions, in
-// any season. These narrow it down. On a page is the default: what the
-// public sees now, even if it is last season's group.
+// any season. These narrow it down. The public sees a group only when it is
+// published AND a partners page includes it, so:
+//   Published    published and on a page: live on the website (the default,
+//                even if it is last season's group)
+//   Unpublished  published but on no page: nobody sees it
+//   Draft        a draft in WordPress: never shown, page or not
 
 const SHOW = [
-    { key: 'on_page', label: 'On a page' },
-    { key: 'not_on_page', label: 'Not on a page' },
-    { key: 'publish', label: 'Published' },
-    { key: 'draft', label: 'Drafts' },
-    { key: 'all', label: 'All groups' },
+    { key: 'live', label: 'Published', hint: 'live on the website' },
+    { key: 'unplaced', label: 'Unpublished', hint: 'not on any page' },
+    { key: 'draft', label: 'Draft', hint: 'draft in WordPress' },
+    { key: 'all', label: 'All', hint: '' },
 ];
-const showFilter = ref('on_page');
+const showFilter = ref('live');
 const regionFilter = ref('');
 const seasonFilter = ref('');
 
@@ -152,11 +155,11 @@ const shownGroups = computed(() => {
     if (!props.film) return props.groups;
 
     return props.groups.filter((g) => {
+        const published = g.status === 'publish';
         const onPage = pagesShowing(g).length > 0;
-        if (showFilter.value === 'on_page' && !onPage) return false;
-        if (showFilter.value === 'not_on_page' && onPage) return false;
-        if (showFilter.value === 'publish' && g.status !== 'publish') return false;
-        if (showFilter.value === 'draft' && g.status === 'publish') return false;
+        if (showFilter.value === 'live' && !(published && onPage)) return false;
+        if (showFilter.value === 'unplaced' && !(published && !onPage)) return false;
+        if (showFilter.value === 'draft' && published) return false;
         if (regionFilter.value && !g.regions.includes(Number(regionFilter.value))) return false;
         if (seasonFilter.value && !g.seasons.includes(Number(seasonFilter.value))) return false;
 
@@ -698,7 +701,7 @@ function deleteGroup(group) {
             <div v-if="film" class="flex flex-wrap items-center gap-3 rounded-xl bg-white px-4 py-3 shadow-card">
                 <p class="min-w-0 flex-1 text-sm text-gray-700">
                     Partner groups on <b>{{ siteLabel || 'the website' }}</b>:
-                    <b>{{ SHOW.find((o) => o.key === showFilter).label.toLowerCase() }}</b>, in
+                    <b>{{ SHOW.find((o) => o.key === showFilter).label.toLowerCase() }}</b><template v-if="SHOW.find((o) => o.key === showFilter).hint"> ({{ SHOW.find((o) => o.key === showFilter).hint }})</template>, in
                     <b>{{ regionFilter ? termName('region', Number(regionFilter)) : filmRegions.map((r) => r.name).join(', ') }}</b>,
                     <b>{{ seasonFilter ? termName('season', Number(seasonFilter)) : 'any season' }}</b>
                     <span v-if="loaded" class="text-gray-500">· {{ shownGroups.length }} of {{ groups.length }} group{{ groups.length === 1 ? '' : 's' }}, {{ totalPartners }} partner{{ totalPartners === 1 ? '' : 's' }}</span>
@@ -737,7 +740,7 @@ function deleteGroup(group) {
                         <!-- A film fixes the site and its regions; these only narrow them. -->
                         <div v-if="film" class="grid grid-cols-2 gap-2">
                             <select v-model="showFilter" class="col-span-2 h-9 w-full rounded-lg border-gray-200 text-xs font-semibold focus:border-[#16C3D9] focus:ring-[#16C3D9]" aria-label="Show">
-                                <option v-for="o in SHOW" :key="o.key" :value="o.key">{{ o.label }}</option>
+                                <option v-for="o in SHOW" :key="o.key" :value="o.key">{{ o.label }}{{ o.hint ? ` — ${o.hint}` : '' }}</option>
                             </select>
                             <select v-model="regionFilter" class="h-9 w-full rounded-lg border-gray-200 text-xs focus:border-[#16C3D9] focus:ring-[#16C3D9]" aria-label="Region">
                                 <option value="">All film regions</option>
