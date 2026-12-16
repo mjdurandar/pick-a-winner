@@ -68,6 +68,10 @@ const sizeLabel = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${M
 // templates pull it in, and its own URL 404s as a draft and redirects away when
 // published. wp-admin is the only place to see one on its own, and it works
 // whatever the status.
+// Opened with a throwaway query, so the site's page cache serves the page as it
+// is now, straight after a save, not a copy from before it.
+const openFresh = (url) => window.open(`${url}${url.includes('?') ? '&' : '?'}win=${Date.now()}`, '_blank', 'noopener');
+
 const adminUrl = (group) => props.siteUrl
     ? `${props.siteUrl}/wp-admin/post.php?post=${group.id}&action=edit`
     : null;
@@ -776,6 +780,20 @@ function deleteGroup(group) {
                                 <button type="button" @click="startEditGroup(selected)" class="h-10 rounded-lg border border-gray-200 px-4 text-sm font-semibold text-gray-700 hover:bg-gray-50">
                                     {{ editGroupId === selected.id ? 'Close' : 'Edit group' }}
                                 </button>
+                                <!-- Each partners page the group is on, as the public sees it. -->
+                                <template v-if="selected.status === 'publish'">
+                                    <a
+                                        v-for="pg in pagesShowing(selected).filter((p) => p.link)" :key="`v${pg.id}`"
+                                        :href="pg.link" target="_blank" rel="noopener" @click.prevent="openFresh(pg.link)"
+                                        :title="`Open ${pg.title} on the website`"
+                                        class="flex h-10 items-center rounded-lg border border-[#16C3D9] px-4 text-sm font-bold text-[#0B7A8A] hover:bg-[#ECFAFD]"
+                                    >View on {{ pagesShowing(selected).length > 1 ? pg.title : 'site' }}</a>
+                                </template>
+                                <span
+                                    v-if="selected.status !== 'publish' || !pagesShowing(selected).length"
+                                    :title="selected.status !== 'publish' ? 'A draft is not on the website. Publish it to see it there.' : 'Not on any partners page yet. Add it to one under Edit group.'"
+                                    class="flex h-10 cursor-not-allowed items-center rounded-lg border border-gray-100 px-4 text-sm font-semibold text-gray-300"
+                                >View on site</span>
                                 <a v-if="adminUrl(selected)" :href="adminUrl(selected)" target="_blank" class="flex h-10 items-center rounded-lg border border-gray-200 px-4 text-sm font-semibold text-gray-700 hover:bg-gray-50">Open in WordPress</a>
                                 <button type="button" @click="deleteGroup(selected)" class="h-10 rounded-lg border border-gray-200 px-4 text-sm font-semibold text-red-700 hover:border-red-300 hover:bg-red-50">Delete</button>
                             </div>

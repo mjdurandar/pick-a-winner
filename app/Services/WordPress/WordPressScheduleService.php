@@ -271,6 +271,26 @@ class WordPressScheduleService
         return $out;
     }
 
+    /**
+     * The site's public schedule pages ("2026 New Zealand Schedule"). Each
+     * lists the sessions of its region and season, so it is where a session
+     * can be seen on the site; a session's own address only redirects home.
+     *
+     * @return array<int, array{id: int, title: string, link: string, regions: array<int, int>, seasons: array<int, int>}>
+     */
+    public function schedulePages(): array
+    {
+        $pages = $this->getAll('/wp/v2/schedule', ['_fields' => 'id,title,link,region,season']);
+
+        return array_values(array_filter(array_map(fn (array $p) => [
+            'id' => (int) $p['id'],
+            'title' => html_entity_decode((string) ($p['title']['rendered'] ?? ''), ENT_QUOTES),
+            'link' => (string) ($p['link'] ?? ''),
+            'regions' => array_map('intval', (array) ($p['region'] ?? [])),
+            'seasons' => array_map('intval', (array) ($p['season'] ?? [])),
+        ], $pages), fn (array $p) => $p['link'] !== ''));
+    }
+
     /** @param  array<string, mixed>  $data  as built by toPost() */
     public function create(array $data): array
     {

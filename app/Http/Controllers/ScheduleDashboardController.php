@@ -113,6 +113,13 @@ class ScheduleDashboardController extends Controller
             'writable' => Inertia::defer(fn () => $guard(fn () => $this->schedule()->isWritable(), false), 'wordpress'),
             'fields' => Inertia::defer(fn () => $guard(fn () => $this->schedule()->fieldDefinitions(), []), 'wordpress'),
             'sessions' => Inertia::defer(fn () => $guard(fn () => $this->schedule()->sessions($filters), []), 'wordpress'),
+            // Where each session shows on the site: its region and season's
+            // schedule page. Cached like the terms; they change once a season.
+            'schedulePages' => Inertia::defer(fn () => $guard(fn () => Cache::remember(
+                'schedule_pages:'.$this->siteKey,
+                now()->addMinutes(self::TAXONOMY_CACHE_MINUTES),
+                fn () => $this->schedule()->schedulePages(),
+            ), []), 'wordpress'),
             // Declared last so it sees whether any of the above failed.
             'loadError' => Inertia::defer(fn () => $failed, 'wordpress'),
         ]);

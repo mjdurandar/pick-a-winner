@@ -27,6 +27,8 @@ const props = defineProps({
     writable: { type: Boolean, default: false },
     fields: { type: [Object, Array], default: () => ({}) },
     sessions: { type: Array, default: () => [] },
+    // The site's public schedule pages, each {link, regions[], seasons[]}.
+    schedulePages: { type: Array, default: () => [] },
     loadError: { type: String, default: null },
 });
 
@@ -160,6 +162,14 @@ const buttonTone = (key) => ({
     'coming-soon': 'bg-amber-50 text-amber-800',
     'contact-host': 'bg-sky-50 text-sky-800',
 }[key] ?? 'bg-gray-100 text-gray-700');
+
+// Where a session shows on the site: the schedule page for its region and
+// season. (A session's own address only redirects to the home page.)
+const schedulePageFor = (s) => props.schedulePages.find((pg) => pg.regions.includes(s.region) && pg.seasons.includes(s.season)) ?? null;
+
+// Opened with a throwaway query, so the site's page cache serves the page as it
+// is now, straight after a save, not a copy from before it.
+const openFresh = (url) => window.open(`${url}${url.includes('?') ? '&' : '?'}win=${Date.now()}`, '_blank', 'noopener');
 
 const adminUrl = (s) => (props.siteUrl ? `${props.siteUrl}/wp-admin/post.php?post=${s.id}&action=edit` : null);
 
@@ -824,9 +834,15 @@ async function trash() {
 
                                 <div class="flex shrink-0 items-center gap-2">
                                     <a
-                                        v-if="s.link && s.published" :href="s.link" target="_blank" rel="noopener"
+                                        v-if="s.published && schedulePageFor(s)" :href="schedulePageFor(s).link" target="_blank" rel="noopener"
+                                        @click.prevent="openFresh(schedulePageFor(s).link)"
+                                        :title="`Open ${schedulePageFor(s).title} on the website`"
                                         class="h-9 rounded-lg px-3 text-sm font-semibold leading-9 text-[#0B7A8A] hover:bg-[#ECFAFD]"
-                                    >View</a>
+                                    >View on site</a>
+                                    <span
+                                        v-else-if="!s.published" title="A draft is not on the website. Publish it to see it there."
+                                        class="h-9 px-3 text-sm font-semibold leading-9 text-gray-300"
+                                    >View on site</span>
                                     <button
                                         v-if="writable && s.has_details" type="button" @click="openDuplicate(s)"
                                         title="Start a new session from a copy of this one"
