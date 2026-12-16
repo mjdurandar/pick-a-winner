@@ -156,6 +156,33 @@ class FilmSetupController extends Controller
         return response()->json($result);
     }
 
+    /** Add website sessions the master sheet does not have to the film's locations. */
+    public function addToLocations(Request $request, Events $event): JsonResponse
+    {
+        $validated = $request->validate([
+            'session_ids' => ['required', 'array', 'min:1', 'max:300'],
+            'session_ids.*' => ['integer'],
+        ], ['session_ids.required' => 'Tick at least one session to add.']);
+
+        try {
+            $result = $this->planner->addToLocations($event, $validated['session_ids']);
+        } catch (Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        ExportLog::recordActivity('create', [
+            'target_type' => 'Events',
+            'target_id' => (string) $event->id,
+            'params' => [
+                'model' => 'Events',
+                'label' => sprintf('Added %d location(s) to %s from its website schedule', count($result['added']), $event->event_name),
+                'locations' => $result['added'],
+            ],
+        ]);
+
+        return response()->json($result);
+    }
+
     /**
      * A film's website, for the page: the website it belongs to and its link,
      * whether this app can reach that site, and the region and season there.

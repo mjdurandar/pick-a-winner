@@ -249,6 +249,7 @@ Route::middleware(['auth', RoleMiddleware::class.':admin'])->group(function () {
     Route::put('/events/{event}/website', [\App\Http\Controllers\FilmSetupController::class, 'website'])->whereNumber('event')->name('filmSetup.website');
     Route::get('/events/{event}/schedule-plan', [\App\Http\Controllers\FilmSetupController::class, 'schedulePlan'])->whereNumber('event')->name('filmSetup.schedulePlan');
     Route::post('/events/{event}/schedule-plan', [\App\Http\Controllers\FilmSetupController::class, 'addToSchedule'])->whereNumber('event')->middleware('throttle:20,1')->name('filmSetup.addToSchedule');
+    Route::post('/events/{event}/schedule-plan/locations', [\App\Http\Controllers\FilmSetupController::class, 'addToLocations'])->whereNumber('event')->middleware('throttle:20,1')->name('filmSetup.addToLocations');
     Route::patch('/events/{event}', [EventsController::class, 'update'])->name('events.update');
     Route::delete('/events/{event}', [EventsController::class, 'destroy'])->name('events.destroy');
 

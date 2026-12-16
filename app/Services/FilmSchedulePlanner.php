@@ -36,6 +36,8 @@ class FilmSchedulePlanner
     public function __construct(
         private readonly FilmSites $sites,
         private readonly FilmSiteComparisonService $comparison,
+        private readonly ScheduleLocationMatcher $matcher,
+        private readonly LocationValueParser $parser,
     ) {}
 
     /** The film's connected website: its Film Site Check row, oldest first. */
@@ -91,6 +93,7 @@ class FilmSchedulePlanner
 
         $items = $this->comparison->diff($ours, $theirs);
         $today = now()->toDateString();
+        $byId = collect($sessions)->keyBy('id');
 
         $missing = [];
         $pastMissing = 0;
@@ -124,6 +127,19 @@ class FilmSchedulePlanner
 
         $count = fn (string $type) => count(array_filter($items, fn ($i) => $i['type'] === $type));
 
+        // The other way round: sessions on the website the master sheet does
+        // not have, each with the location that would add it.
+        $notInLocations = [];
+        foreach ($items as $item) {
+            if ($item['type'] !== FilmSiteComparisonService::TYPE_NOT_IN_APP
+                || ! ($session = $byId->get($item['site']['id'] ?? null))) {
+                continue;
+            }
+
+            $notInLocations[] = $this->locationFor($event, $session, $terms, $today);
+        }
+        usort($notInLocations, fn ($a, $b) => [$a['past'], $a['session']['date'] ?? '9999'] <=> [$b['past'], $b['session']['date'] ?? '9999']);
+
         return [
             'site' => $key,
             'site_label' => $this->sites->label($key),
@@ -133,6 +149,7 @@ class FilmSchedulePlanner
             'on_site_only' => $count(FilmSiteComparisonService::TYPE_NOT_IN_APP),
             'past_missing' => $pastMissing,
             'missing' => $missing,
+            'not_in_locations' => $notInLocations,
         ];
     }
 
@@ -145,6 +162,96 @@ class FilmSchedulePlanner
      * @param  array<int, int>  $locationIds
      * @return array{added: array<int, array<string, mixed>>, failed: array<int, array<string, string>>}
      */
+    /**
+     * A website session as the film's location it would become, named the way
+     * the master sheet names it, with any location already like it.
+     */
+    private function locationFor(Events $event, array $session, array $terms, string $today): array
+    {
+        $name = fn (string $tax, $id) => collect($terms[$tax] ?? [])->firstWhere('id', $id)['name'] ?? null;
+
+        // A past show the site no longer details still has its title ("Town - 2026").
+        $town = $session['location'] ?: preg_replace('/\s*-\s*\d{4}\s*$/', '', (string) $session['title']);
+
+        $location = $this->matcher->proposal([
+            'location' => $town,
+            'venue' => $session['venue'],
+            'area_name' => $name('area', $session['area']),
+            'region_name' => $name('region', $session['region']),
+            'tbc' => $session['tbc'],
+            'date' => $session['date'],
+            'start' => $session['start'],
+            'kind' => $session['kind'],
+        ]);
+
+        $found = $this->matcher->matches($event->id, $location);
+
+        return [
+            'session' => [
+                'id' => $session['id'],
+                'title' => $session['title'],
+                'location' => $town,
+                'venue' => $session['venue'],
+                'date' => $session['tbc'] ? null : $session['date'],
+                'start' => $session['tbc'] ? null : $session['start'],
+                'tbc' => (bool) $session['tbc'],
+                'published' => (bool) $session['published'],
+            ],
+            'location' => $location,
+            'past' => ! $session['tbc'] && $session['date'] && $session['date'] < $today,
+            'exact' => $found['exact'] !== null,
+            'similar' => array_map(fn ($l) => $l['name'] ?? '', $found['similar']),
+        ];
+    }
+
+    /**
+     * Add website sessions to the film's locations. The rows are built again
+     * here from the website, never taken from the browser, and a session that
+     * is already a location (same name, date and time) is skipped.
+     *
+     * @param  array<int, int>  $sessionIds
+     * @return array{added: array<int, string>, skipped: array<int, string>}
+     */
+    public function addToLocations(Events $event, array $sessionIds): array
+    {
+        $plan = $this->plan($event);
+        $wanted = array_flip(array_map('intval', $sessionIds));
+
+        $added = [];
+        $skipped = [];
+        $password = null;
+
+        foreach ($plan['not_in_locations'] as $row) {
+            if (! isset($wanted[$row['session']['id']])) {
+                continue;
+            }
+
+            $p = $row['location'];
+            if (blank($p['name']) || $this->matcher->matches($event->id, $p)['exact']) {
+                $skipped[] = $p['name'] ?: $row['session']['title'];
+
+                continue;
+            }
+
+            // Hosts of one film are told one password; every new stop joins it.
+            $password ??= $this->parser->passwordForNewLocation($event->id);
+
+            Location::create([
+                'name' => $p['name'],
+                'event_id' => $event->id,
+                'date' => $p['date'],
+                'time' => $p['time'],
+                'state' => $p['state'] ?: null,
+                'country' => $p['country'] ?: null,
+                'category' => $p['category'] ?: null,
+                'password' => $password,
+            ]);
+            $added[] = $p['name'];
+        }
+
+        return ['added' => $added, 'skipped' => $skipped];
+    }
+
     public function add(Events $event, array $locationIds, bool $publish): array
     {
         [$check, , $schedule, $terms] = $this->context($event);

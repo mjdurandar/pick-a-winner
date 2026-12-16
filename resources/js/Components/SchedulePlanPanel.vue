@@ -2,10 +2,14 @@
 /**
  * The master sheet against the website's schedule, for one film.
  *
- * Lists the film's upcoming locations the website does not list yet, each
- * with the session that would list it, and adds the ticked ones (as drafts
- * unless asked otherwise). Shown at the top of the Schedules screen when it is
- * opened from a film, above the film's sessions.
+ * Both ways round:
+ *  - the film's upcoming locations the website does not list yet, each with
+ *    the session that would list it, added to the website (as drafts unless
+ *    asked otherwise);
+ *  - the website's sessions the master sheet does not have, each with the
+ *    location that would add it, added to the film's Locations.
+ * Shown at the top of the Schedules screen when it is opened from a film,
+ * above the film's sessions.
  */
 import { ref, computed, onMounted } from 'vue';
 import axios from 'axios';
@@ -35,6 +39,10 @@ async function loadPlan() {
         const { data } = await axios.get(route('filmSetup.schedulePlan', { event: props.eventId }));
         plan.value = data;
         picked.value = data.missing.map((m) => m.location.id);
+        // Upcoming shows are ticked; past ones and look-alikes wait to be asked for.
+        lpicked.value = (data.not_in_locations ?? [])
+            .filter((r) => !r.past && !r.exact && !r.similar.length)
+            .map((r) => r.session.id);
     } catch (e) {
         planError.value = e.response?.data?.message || 'Could not read the schedule from the website.';
     } finally {
@@ -46,6 +54,49 @@ const allPicked = computed({
     get: () => !!plan.value?.missing.length && picked.value.length === plan.value.missing.length,
     set: (on) => { picked.value = on ? plan.value.missing.map((m) => m.location.id) : []; },
 });
+
+/* -------------------- the website's sessions, into Locations -- */
+
+const lpicked = ref([]);
+const ladding = ref(false);
+const lresult = ref(null);
+const toLocations = computed(() => (plan.value?.not_in_locations ?? []).filter((r) => !r.exact));
+const pastCount = computed(() => toLocations.value.filter((r) => r.past).length);
+
+const allLPicked = computed({
+    get: () => !!toLocations.value.length && lpicked.value.length === toLocations.value.length,
+    set: (on) => { lpicked.value = on ? toLocations.value.map((r) => r.session.id) : []; },
+});
+const tickUpcoming = () => { lpicked.value = toLocations.value.filter((r) => !r.past).map((r) => r.session.id); };
+
+const shortDate = (d) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+
+async function addToLocations() {
+    const count = lpicked.value.length;
+    const ok = await Swal.fire({
+        icon: 'question',
+        title: `Add ${count} location${count === 1 ? '' : 's'} to this film?`,
+        html: 'They are added to the film\'s <b>Locations</b> (the master sheet in this app), so hosts and sign-ups can use them. Nothing changes on the website.',
+        showCancelButton: true,
+        confirmButtonText: 'Add them',
+        confirmButtonColor: '#16C3D9',
+    });
+    if (!ok.isConfirmed) return;
+
+    ladding.value = true;
+    lresult.value = null;
+    try {
+        const { data } = await axios.post(route('filmSetup.addToLocations', { event: props.eventId }), {
+            session_ids: lpicked.value,
+        });
+        lresult.value = data;
+        await loadPlan();
+    } catch (e) {
+        Swal.fire('Nothing added', e.response?.data?.message || 'Could not add the locations.', 'error');
+    } finally {
+        ladding.value = false;
+    }
+}
 
 const KIND_LABEL = { theatrical: 'Theatrical', national: 'AE Tour Stop', independent: 'Host a Show' };
 
@@ -121,7 +172,7 @@ onMounted(loadPlan);
                             <p class="mt-0.5 text-2xl font-extrabold text-gray-900">{{ n(plan.missing.length) }}</p>
                         </div>
                         <div class="rounded-lg border border-gray-200 p-3">
-                            <p class="text-xs font-bold uppercase tracking-wide text-gray-500">On the website only</p>
+                            <p class="text-xs font-bold uppercase tracking-wide text-gray-500">On the website, not in Locations</p>
                             <p class="mt-0.5 text-2xl font-extrabold text-gray-900">{{ n(plan.on_site_only) }}</p>
                         </div>
                     </div>
@@ -195,6 +246,75 @@ onMounted(loadPlan);
                             >{{ adding ? 'Adding…' : `Add ${picked.length} to ${plan.site_label}` }}</button>
                         </div>
                     </template>
+
+                    <!-- The other way round: the website's sessions, into Locations -->
+                    <div class="mt-6 border-t border-gray-100 pt-5">
+                        <h4 class="text-sm font-extrabold tracking-tight text-gray-900">From the website, into Locations</h4>
+                        <p class="mt-1 text-sm text-gray-500">
+                            Sessions on {{ plan.site_label }} that this film's Locations do not have yet, each with the location row that would add them.
+                        </p>
+
+                        <div v-if="lresult" class="mt-3 rounded-lg border px-4 py-3 text-sm" :class="lresult.skipped.length ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-emerald-200 bg-emerald-50 text-emerald-800'">
+                            Added {{ lresult.added.length }} location{{ lresult.added.length === 1 ? '' : 's' }} to this film.
+                            <template v-if="lresult.skipped.length">Skipped {{ lresult.skipped.length }} already there: {{ lresult.skipped.join(', ') }}.</template>
+                        </div>
+
+                        <p v-if="!toLocations.length" class="mt-3 rounded-lg bg-gray-50 px-4 py-6 text-center text-sm text-gray-600">
+                            Every session on the {{ plan.site_label }} schedule is already in this film's Locations.
+                        </p>
+
+                        <template v-else>
+                            <div class="mt-3 max-h-[28rem] overflow-auto rounded-lg border border-gray-200">
+                                <table class="w-full text-sm">
+                                    <thead class="sticky top-0 bg-gray-50 text-left text-[10.5px] font-bold uppercase tracking-wider text-gray-500">
+                                        <tr>
+                                            <th class="w-10 px-3 py-2"><input v-model="allLPicked" type="checkbox" aria-label="Pick all" class="h-4 w-4 rounded border-gray-300 text-[#16C3D9] focus:ring-[#16C3D9]" /></th>
+                                            <th class="px-3 py-2">On the website</th>
+                                            <th class="px-3 py-2">When</th>
+                                            <th class="px-3 py-2">Location to add</th>
+                                            <th class="px-3 py-2">State / country</th>
+                                            <th class="px-3 py-2">Category</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="divide-y divide-gray-100">
+                                        <tr v-for="r in toLocations" :key="r.session.id" class="align-top hover:bg-gray-50" :class="r.past ? 'text-gray-500' : ''">
+                                            <td class="px-3 py-2"><input v-model="lpicked" type="checkbox" :value="r.session.id" :aria-label="`Add ${r.location.name}`" class="h-4 w-4 rounded border-gray-300 text-[#16C3D9] focus:ring-[#16C3D9]" /></td>
+                                            <td class="px-3 py-2">
+                                                <p class="font-semibold" :class="r.past ? 'text-gray-600' : 'text-gray-900'">{{ r.session.location || r.session.title }}</p>
+                                                <p class="text-xs text-gray-500">{{ r.session.venue || 'No venue' }}<template v-if="!r.session.published"> · draft</template></p>
+                                            </td>
+                                            <td class="whitespace-nowrap px-3 py-2 tabular-nums">
+                                                <template v-if="r.session.tbc || !r.session.date">To be confirmed</template>
+                                                <template v-else>{{ shortDate(r.session.date) }}<span v-if="r.session.start" class="block text-xs text-gray-500">{{ r.session.start }}</span></template>
+                                                <span v-if="r.past" class="mt-0.5 inline-block rounded bg-gray-100 px-1.5 py-0.5 text-[10.5px] font-bold uppercase text-gray-500">Past</span>
+                                            </td>
+                                            <td class="px-3 py-2">
+                                                <p class="font-semibold" :class="r.past ? 'text-gray-600' : 'text-gray-900'">{{ r.location.name }}</p>
+                                                <p v-if="r.similar.length" class="text-xs font-semibold text-amber-700">Looks like {{ r.similar.join(', ') }} — tick only if it is a different show</p>
+                                            </td>
+                                            <td class="px-3 py-2">
+                                                {{ r.location.state || '—' }}
+                                                <span class="block text-xs" :class="r.location.country ? 'text-gray-500' : 'text-amber-700'">{{ r.location.country || 'No country' }}</span>
+                                            </td>
+                                            <td class="px-3 py-2">{{ r.location.category || '—' }}</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            <div class="mt-4 flex flex-wrap items-center gap-3">
+                                <p class="text-xs text-gray-500">
+                                    {{ toLocations.length - pastCount }} upcoming<template v-if="pastCount">, {{ pastCount }} past (not ticked)</template>.
+                                </p>
+                                <button v-if="pastCount" type="button" @click="tickUpcoming" class="text-xs font-semibold text-[#0B7A8A] underline">Tick upcoming only</button>
+                                <span class="flex-1"></span>
+                                <button
+                                    type="button" @click="addToLocations" :disabled="ladding || !lpicked.length"
+                                    class="h-10 rounded-lg bg-[#16C3D9] px-4 text-sm font-bold text-[#06242A] hover:brightness-105 disabled:opacity-40"
+                                >{{ ladding ? 'Adding…' : `Add ${lpicked.length} to Locations` }}</button>
+                            </div>
+                        </template>
+                    </div>
                 </template>
     </section>
 </template>
