@@ -618,6 +618,21 @@ class LocationController extends Controller
                     'Date' => $formattedDate,
                     'Time' => $formattedTime,
                     'Category' => $location->category ?? '',
+                    // The Google master sheet's other columns, as the sheet sync
+                    // stored them. Shown read only; the grid never saves them.
+                    'sheet' => [
+                        'Cinema Contact' => $location->cinema_contact ?? '',
+                        'No. of Screenings' => $location->number_of_screenings ?? '',
+                        'Booking Status' => $location->status ?? '',
+                        'Ticketing Type' => $location->ticketing_type ?? '',
+                        'Booked By' => $location->booked_by ?? '',
+                        'Date Booking Confirmed' => $location->date_booking_confirmed ?? '',
+                        'Film Format' => $location->film_format ?? '',
+                        'DCP Trailer Sent' => $location->dcp_trailer_sent === null ? '' : ($location->dcp_trailer_sent ? 'Yes' : 'No'),
+                        'Media Kit Sent' => $location->media_kit_sent === null ? '' : ($location->media_kit_sent ? 'Yes' : 'No'),
+                        'DCP Sent' => $location->dcp_sent === null ? '' : ($location->dcp_sent ? 'Yes' : 'No'),
+                        'Specific Deliverable Requests' => $location->specific_deliverable_requests ?? '',
+                    ],
                 ];
             });
 

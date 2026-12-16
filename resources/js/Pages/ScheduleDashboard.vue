@@ -105,6 +105,10 @@ onUnmounted(() => { stopStart(); stopFinish(); });
 
 const termName = (tax, id) => props.taxonomies?.[tax]?.find((t) => t.id === id)?.name ?? '';
 const sortedTerms = (tax) => [...(props.taxonomies?.[tax] ?? [])].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+// Opened from a film, a session's region is one of the film's own regions (the
+// ones ticked on its Website tab), plus the one it already has, if different.
+const regionChoices = (current) => sortedTerms('region').filter((t) => !props.film?.region_ids?.length
+    || props.film.region_ids.includes(t.id) || t.id === Number(current));
 const seasons = computed(() => [...(props.taxonomies?.season ?? [])].sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true })));
 
 const today = new Date().toISOString().slice(0, 10);
@@ -882,7 +886,7 @@ async function trash() {
                         <span class="mb-1 block text-xs font-bold text-gray-600">Region *</span>
                         <select v-model="form.region" class="h-10 w-full rounded-lg border-gray-200 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]">
                             <option value="">Choose…</option>
-                            <option v-for="t in sortedTerms('region')" :key="t.id" :value="t.id">{{ t.name }}</option>
+                            <option v-for="t in regionChoices(form.region)" :key="t.id" :value="t.id">{{ t.name }}</option>
                         </select>
                         <span v-if="form.errors.region" class="mt-1 block text-xs text-red-600">{{ form.errors.region }}</span>
                     </label>

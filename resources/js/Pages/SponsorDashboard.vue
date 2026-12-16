@@ -55,6 +55,11 @@ function switchSite(key) {
     router.get(route('sponsorDashboard.index'), { site: key }, { preserveScroll: true });
 }
 
+// Opened from a film, a group's regions come from the film's own (the ones
+// ticked on its Website tab), plus any the group already carries, so editing it
+// never quietly drops a tag.
+const regionChoices = (current = []) => (props.taxonomies.region ?? []).filter((t) => !props.film?.region_ids?.length
+    || props.film.region_ids.includes(t.id) || current.includes(t.id));
 const termName = (tax, id) => props.taxonomies[tax]?.find((t) => t.id === id)?.name ?? `#${id}`;
 const maxLogoMb = computed(() => (props.maxLogoKb / 1024).toFixed(1).replace(/\.0$/, ''));
 const sizeLabel = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
@@ -790,7 +795,7 @@ function deleteGroup(group) {
                                 <label class="block">
                                     <span class="text-xs font-bold text-gray-600">Region</span>
                                     <select v-model="groupForm.regions" multiple class="mt-1 w-full rounded-lg border-gray-300 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]">
-                                        <option v-for="t in taxonomies.region" :key="t.id" :value="t.id">{{ t.name }}</option>
+                                        <option v-for="t in regionChoices(selected?.regions ?? [])" :key="t.id" :value="t.id">{{ t.name }}</option>
                                     </select>
                                 </label>
                                 <label class="block">
@@ -1008,7 +1013,7 @@ function deleteGroup(group) {
                 <label class="block">
                     <span class="text-xs font-bold text-gray-600">Region</span>
                     <select v-model="newGroup.regions" multiple class="mt-1 h-32 w-full rounded-lg border-gray-300 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]">
-                        <option v-for="t in taxonomies.region" :key="t.id" :value="t.id">{{ t.name }}</option>
+                        <option v-for="t in regionChoices()" :key="t.id" :value="t.id">{{ t.name }}</option>
                     </select>
                 </label>
                 <label class="block">

@@ -162,6 +162,18 @@ class FilmSetupController extends Controller
      *
      * @return array<string, mixed>
      */
+    /**
+     * The film site a film's website is connected to, or null.
+     *
+     * Only the website's own link counts. A film with no website, or one whose
+     * link is not a site this app can write to, has no Website, Schedule or
+     * Partners step.
+     */
+    public static function connectedSite(Events $event, FilmSites $sites): ?string
+    {
+        return $sites->forUrl($event->film?->website_url);
+    }
+
     public static function present(Events $event, ?FilmSiteCheck $check, FilmSites $sites): array
     {
         $website = $event->film;
@@ -175,6 +187,7 @@ class FilmSetupController extends Controller
             'regions' => $check ? array_values(array_filter(explode(',', (string) $check->region))) : [],
             'season' => $check?->season,
             'check_enabled' => (bool) $check?->enabled,
+            'connected' => self::connectedSite($event, $sites) !== null,
         ];
     }
 
@@ -195,6 +208,8 @@ class FilmSetupController extends Controller
             'locations' => $event->locations()->exists(),
             'schedule' => false,
             'partners' => false,
+            // Not a step: whether the Website, Schedule and Partners steps show.
+            'connected' => $website['connected'],
         ];
     }
 }

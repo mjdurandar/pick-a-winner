@@ -11,6 +11,9 @@
  * The website connected in step 2 is what Partners and Schedules open on when
  * reached from here, so neither needs its filters chosen again. Steps 4 and 5
  * can be skipped with Not now.
+ *
+ * The website is optional. A film with none, or one whose website has no link
+ * this app can write to, has only the Details and Locations tabs.
  */
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import { Head, Link, router, usePage } from '@inertiajs/vue3';
@@ -143,13 +146,6 @@ onUnmounted(() => {
 function save() {
     errors.value = {};
 
-    if (!form.value.film_id) {
-        errors.value = { film_id: 'Choose the website this film belongs to.' };
-        Swal.fire('Not saved', errors.value.film_id, 'error');
-
-        return;
-    }
-
     if (!form.value.event_date) {
         errors.value = { event_date: 'Choose the start date.' };
         Swal.fire('Not saved', errors.value.event_date, 'error');
@@ -160,7 +156,8 @@ function save() {
     const f = form.value;
     const data = new FormData();
     data.append('event_name', f.event_name);
-    data.append('film_id', String(f.film_id));
+    // Blank is "no website yet".
+    data.append('film_id', f.film_id ? String(f.film_id) : '');
     data.append('event_year', f.event_year);
     data.append('event_date', f.event_date);
     // Always sent, even blank: blank means "no end date", so sign-ups stay open.
@@ -222,13 +219,23 @@ const n = (v) => (v ?? 0).toLocaleString();
 
 const step = computed(() => (isNew.value ? 'details' : props.step));
 
+// Whether the film's website is connected (its link is a film site this app
+// can write to). Without it there is no Website, Schedule or Partners tab. A new
+// film goes by the website picked so far.
+const connected = computed(() => (isNew.value
+    ? !!props.films.find((f) => f.id === form.value.film_id)?.connected
+    : !!props.website?.connected));
+
 const done = computed(() => ({
     details: !isNew.value,
     website: !!(props.website?.site && props.website?.season),
     locations: (props.counts?.locations ?? 0) > 0,
     schedule: false,
     partners: false,
+    connected: connected.value,
 }));
+
+const chosenWebsite = computed(() => props.films.find((f) => f.id === form.value.film_id) ?? null);
 
 function goTo(key) {
     if (isNew.value || key === step.value) return;
@@ -386,12 +393,15 @@ const field = (key) => [input, errors.value[key] ? 'border-red-400' : 'border-gr
                         </label>
 
                         <label class="block">
-                            <span class="text-xs font-bold text-gray-600">Website <span class="text-red-600">*</span></span>
-                            <select v-model="form.film_id" required :class="field('film_id')">
-                                <option :value="null" disabled>Choose a website</option>
+                            <span class="text-xs font-bold text-gray-600">Website</span>
+                            <select v-model="form.film_id" :class="field('film_id')">
+                                <option :value="null">No website yet</option>
                                 <option v-for="f in films" :key="f.id" :value="f.id">{{ f.name }}</option>
                             </select>
                             <span v-if="errors.film_id" class="mt-1 block text-xs font-semibold text-red-700">{{ errors.film_id }}</span>
+                            <span v-else-if="!chosenWebsite" class="mt-1 block text-xs text-gray-500">Optional. Without one, the film has no Website, Schedule or Partners tab.</span>
+                            <span v-else-if="chosenWebsite.connected" class="mt-1 block text-xs font-semibold text-emerald-700">Connected — Website, Schedule and Partners tabs available.</span>
+                            <span v-else class="mt-1 block text-xs text-amber-700">Not connected yet: add its link on Websites to get the Website, Schedule and Partners tabs.</span>
                         </label>
 
                         <label class="block">
@@ -525,10 +535,10 @@ const field = (key) => [input, errors.value[key] ? 'border-red-400' : 'border-gr
                 <div class="flex justify-end gap-3">
                     <Link :href="route('events.index')" class="h-10 rounded-lg border border-gray-200 bg-white px-4 text-sm font-semibold leading-10 text-gray-700 hover:bg-gray-50">Cancel</Link>
                     <button
-                        v-if="!isNew" type="button" @click="goTo('website')" :disabled="dirty"
+                        v-if="!isNew" type="button" @click="goTo(connected ? 'website' : 'locations')" :disabled="dirty"
                         :title="dirty ? 'Save your changes first' : ''"
                         class="h-10 rounded-lg border border-gray-200 bg-white px-4 text-sm font-semibold text-gray-700 hover:enabled:bg-gray-50 disabled:opacity-40"
-                    >Next: Website &rarr;</button>
+                    >Next: {{ connected ? 'Website' : 'Locations' }} &rarr;</button>
                     <button
                         type="submit" :disabled="saving || (!isNew && !dirty)"
                         class="h-10 rounded-lg bg-[#16C3D9] px-4 text-sm font-bold text-[#06242A] hover:brightness-105 disabled:opacity-40"
@@ -615,29 +625,24 @@ const field = (key) => [input, errors.value[key] ? 'border-red-400' : 'border-gr
                             (Location, Cinema, State, Country, Date, Time, Category) and paste them into the first cell.
                         </p>
                     </div>
-                    <MasterSheetGrid :event-id="event.id" max-height="60vh" @saved="sheetSaved" />
+                    <MasterSheetGrid :event-id="event.id" max-height="60vh" :show-sheet-columns="connected" @saved="sheetSaved" />
                 </section>
 
                 <!-- After the master sheet: the schedule is the natural next stop. -->
                 <div
-                    v-if="justSaved || counts.locations"
+                    v-if="connected && (justSaved || counts.locations)"
                     class="flex flex-wrap items-center gap-3 rounded-xl border border-[#BFEAF2] bg-[#ECFAFD] px-4 py-3"
                 >
                     <p class="min-w-0 flex-1 text-sm text-[#0B5563]">
-                        <template v-if="website?.site">
-                            <b>Recommended next:</b> fill in the {{ website.site_label }} schedule from these
-                            {{ n(justSaved ?? counts.locations) }} locations. The next step shows which ones the website does not list yet.
-                        </template>
-                        <template v-else>
-                            Connect the website first, and the next step can fill in its schedule from these locations.
-                        </template>
+                        <b>Recommended next:</b> fill in the {{ website.site_label }} schedule from these
+                        {{ n(justSaved ?? counts.locations) }} locations. The Schedule tab shows which ones the website does not list yet.
                     </p>
-                    <button v-if="!website?.site" type="button" @click="goTo('website')" class="text-sm font-semibold text-[#0B7A8A] underline">Connect the website</button>
                 </div>
 
                 <div class="flex flex-wrap items-center justify-end gap-3">
-                    <button type="button" @click="goTo('website')" class="mr-auto text-sm font-semibold text-gray-600 hover:text-gray-900">&larr; Website</button>
-                    <button type="button" @click="goTo('schedule')" class="h-10 rounded-lg bg-[#16C3D9] px-4 text-sm font-bold text-[#06242A] hover:brightness-105">Next: Schedule &rarr;</button>
+                    <button type="button" @click="goTo(connected ? 'website' : 'details')" class="mr-auto text-sm font-semibold text-gray-600 hover:text-gray-900">&larr; {{ connected ? 'Website' : 'Details' }}</button>
+                    <button v-if="connected" type="button" @click="goTo('schedule')" class="h-10 rounded-lg bg-[#16C3D9] px-4 text-sm font-bold text-[#06242A] hover:brightness-105">Next: Schedule &rarr;</button>
+                    <Link v-else :href="route('events.index')" class="h-10 rounded-lg bg-[#16C3D9] px-4 text-sm font-bold leading-10 text-[#06242A] hover:brightness-105">Done — back to Films</Link>
                 </div>
             </template>
 

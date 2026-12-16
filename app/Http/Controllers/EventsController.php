@@ -63,7 +63,7 @@ class EventsController extends Controller
             'event' => null,
             'step' => 'details',
             'website' => null,
-            'films' => Films::orderBy('name')->get(['id', 'name']),
+            'films' => $this->websiteChoices(),
             'counts' => [],
             'defaultCoordinatorPhone' => Events::DEFAULT_COORDINATOR_PHONE,
             'maxImageKb' => self::MAX_IMAGE_KB,
@@ -81,6 +81,17 @@ class EventsController extends Controller
     public function show(Request $request, Events $event)
     {
         $step = in_array($request->query('step'), self::STEPS, true) ? $request->query('step') : 'details';
+
+        // Website, Schedule and Partners only exist for a film whose website is
+        // connected. Without one, they are hidden and their addresses land on
+        // the steps it does have.
+        if (! FilmSetupController::connectedSite($event, app(\App\Services\WordPress\FilmSites::class))) {
+            $step = match ($step) {
+                'website' => 'details',
+                'schedule', 'partners' => 'locations',
+                default => $step,
+            };
+        }
 
         // Schedule and Partners are edited on their own screens, opened on
         // this film with the same steps above them — one editor each, not two.
@@ -109,7 +120,7 @@ class EventsController extends Controller
                 'event_logo_url' => $this->publicAsset($event->event_logo),
                 'event_banner_url' => $this->publicAsset($event->event_banner),
             ],
-            'films' => Films::orderBy('name')->get(['id', 'name']),
+            'films' => $this->websiteChoices(),
             'counts' => [
                 'locations' => DB::table('locations')->where('event_id', $event->id)->count(),
                 'prizes' => DB::table('prizes')->where('event_id', $event->id)->count(),
@@ -123,6 +134,23 @@ class EventsController extends Controller
 
     /** The film page's steps, in order. */
     public const STEPS = ['details', 'website', 'locations', 'schedule', 'partners'];
+
+    /**
+     * The websites a film can belong to, and whether each is connected: its link
+     * names a film site this app can write to. Only then does a film on it get
+     * the Website, Schedule and Partners steps.
+     */
+    private function websiteChoices(): \Illuminate\Support\Collection
+    {
+        $sites = app(\App\Services\WordPress\FilmSites::class);
+
+        return Films::orderBy('name')->get(['id', 'name', 'website_url'])
+            ->map(fn (Films $f) => [
+                'id' => $f->id,
+                'name' => $f->name,
+                'connected' => $sites->forUrl($f->website_url) !== null,
+            ]);
+    }
 
     /** Absolute URL for an uploaded file, or null when it is no longer on disk. */
     private function publicAsset(?string $path): ?string
@@ -170,7 +198,7 @@ class EventsController extends Controller
             'event_coordinator_email' => 'required|email',
             'event_coordinator_phone' => 'nullable|string|max:50',
             'event_country' => 'required|string',
-            'film_id' => 'required|exists:films,id',
+            'film_id' => 'nullable|exists:films,id',
             'instructions_password' => 'nullable|string|max:255',
             'is_enabled' => 'nullable|boolean',
             'show_all_locations' => 'nullable|boolean',
@@ -216,9 +244,15 @@ class EventsController extends Controller
             ]
         ));
 
-        // On to the next step: connecting the film to its website.
-        return redirect()->route('events.show', ['event' => $event, 'step' => 'website'])
-            ->with('success', "Created {$event->event_name}. Next, connect it to its website.");
+        // On to the next step: its region and season on the website, or, with no
+        // connected website, its locations.
+        if (FilmSetupController::connectedSite($event, app(\App\Services\WordPress\FilmSites::class))) {
+            return redirect()->route('events.show', ['event' => $event, 'step' => 'website'])
+                ->with('success', "Created {$event->event_name}. Next, choose its region and season on the website.");
+        }
+
+        return redirect()->route('events.show', ['event' => $event, 'step' => 'locations'])
+            ->with('success', "Created {$event->event_name}. Next, its locations.");
     }
 
     /**
@@ -237,7 +271,7 @@ class EventsController extends Controller
             'event_coordinator_email' => 'required|email',
             'event_coordinator_phone' => 'nullable|string|max:50',
             'event_country' => 'required|string',
-            'film_id' => 'required|exists:films,id',
+            'film_id' => 'nullable|exists:films,id',
             'instructions_password' => 'nullable|string|max:255',
             'is_enabled' => 'nullable|boolean',
             'show_all_locations' => 'nullable|boolean',

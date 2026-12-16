@@ -15,11 +15,22 @@ const props = defineProps({
     eventId: { type: Number, required: true },
     // Taller in a page than in a pop-up, where the dialog scrolls instead.
     maxHeight: { type: String, default: '' },
+    // The Google master sheet's other columns, shown greyed out after the ones
+    // this grid edits. Read only: nothing here changes them yet.
+    showSheetColumns: { type: Boolean, default: false },
 });
 
 const emit = defineEmits(['saved', 'loaded']);
 
 const sheetsColumns = ['Location', 'Cinema', 'State', 'Country', 'Date', 'Time', 'Category'];
+// The rest of the Google master sheet's columns. Filled in by the sheet sync
+// when it runs; never typed, pasted into or saved from here.
+const sheetOnlyColumns = [
+    'Cinema Contact', 'No. of Screenings', 'Booking Status', 'Ticketing Type', 'Booked By',
+    'Date Booking Confirmed', 'Film Format', 'DCP Trailer Sent', 'Media Kit Sent', 'DCP Sent',
+    'Specific Deliverable Requests',
+];
+const greyColumns = () => (props.showSheetColumns ? sheetOnlyColumns : []);
 const sheetsData = ref([]);
 const rowsToAdd = ref(1);
 const originalLocationIds = ref([]); // To tell which locations a save removes
@@ -260,7 +271,8 @@ async function save() {
 
     const post = (confirmDeletes) => axios.post(route('location.saveSheetsData'), {
         event_id: props.eventId,
-        data: dataToSave,
+        // The greyed-out master sheet columns are not this grid's to save.
+        data: dataToSave.map(({ sheet, ...row }) => row),
         ids_to_delete: idsToDelete,
         confirm_deletes: confirmDeletes,
     });
@@ -312,12 +324,17 @@ defineExpose({ save, reload: load });
                         <th v-for="column in sheetsColumns" :key="column" scope="col" class="whitespace-nowrap border-b border-gray-200 px-2 py-2 text-left text-[10.5px] font-bold uppercase tracking-wider text-gray-500">
                             {{ column }}
                         </th>
+                        <th
+                            v-for="column in greyColumns()" :key="`s-${column}`" scope="col"
+                            title="From the Google master sheet. Read only for now."
+                            class="whitespace-nowrap border-b border-gray-200 bg-gray-50 px-2 py-2 text-left text-[10.5px] font-bold uppercase tracking-wider text-gray-300"
+                        >{{ column }}</th>
                         <th scope="col" class="w-16 border-b border-gray-200 px-2 py-2"><span class="sr-only">Remove</span></th>
                     </tr>
                 </thead>
                 <tbody>
                     <tr v-if="loading">
-                        <td :colspan="sheetsColumns.length + 2" class="px-4 py-10 text-center text-sm text-gray-400">Loading the locations…</td>
+                        <td :colspan="sheetsColumns.length + greyColumns().length + 2" class="px-4 py-10 text-center text-sm text-gray-400">Loading the locations…</td>
                     </tr>
                     <template v-else>
                         <tr v-for="(row, rowIndex) in sheetsData" :key="rowIndex" class="border-b border-gray-100 hover:bg-gray-50">
@@ -331,6 +348,13 @@ defineExpose({ save, reload: load });
                                     @paste="handlePaste($event, rowIndex, columnIndex)"
                                 />
                             </td>
+                            <td v-for="column in greyColumns()" :key="`s-${column}`" class="bg-gray-50 px-1 py-1">
+                                <input
+                                    :value="row.sheet?.[column] ?? ''" type="text" disabled
+                                    :aria-label="`${column} (read only)`"
+                                    class="w-full min-w-[110px] cursor-not-allowed rounded-md border-gray-100 bg-gray-50 px-2 py-1.5 text-sm text-gray-400"
+                                />
+                            </td>
                             <td class="px-2 py-1 text-center">
                                 <button
                                     type="button" @click="removeSheetsRow(rowIndex)"
@@ -340,7 +364,7 @@ defineExpose({ save, reload: load });
                             </td>
                         </tr>
                         <tr v-if="!sheetsData.length">
-                            <td :colspan="sheetsColumns.length + 2" class="px-4 py-10 text-center text-sm text-gray-400">
+                            <td :colspan="sheetsColumns.length + greyColumns().length + 2" class="px-4 py-10 text-center text-sm text-gray-400">
                                 No rows yet. Add one below, or paste straight from your spreadsheet.
                             </td>
                         </tr>
