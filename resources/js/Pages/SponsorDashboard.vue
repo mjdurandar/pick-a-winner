@@ -68,6 +68,28 @@ const sizeLabel = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${M
 // templates pull it in, and its own URL 404s as a draft and redirects away when
 // published. wp-admin is the only place to see one on its own, and it works
 // whatever the status.
+// -- logo backgrounds ---------------------------------------------------------
+// A white logo on a transparent background vanishes on a white page. Each logo
+// sits on a tile whose background can be switched: a checkerboard (shows what
+// is transparent, and both dark and light logos), dark, or light. Remembered
+// on this computer.
+const LOGO_BGS = [
+    { key: 'checker', label: 'Checker' },
+    { key: 'dark', label: 'Dark' },
+    { key: 'light', label: 'Light' },
+];
+const logoBg = ref((typeof localStorage !== 'undefined' && localStorage.getItem('partners.logoBg')) || 'checker');
+watch(logoBg, (v) => { try { localStorage.setItem('partners.logoBg', v); } catch { /* private mode */ } });
+const logoTileStyle = computed(() => ({
+    checker: {
+        backgroundColor: '#d4d4d8',
+        backgroundImage: 'conic-gradient(#a1a1aa 25%, transparent 0 50%, #a1a1aa 0 75%, transparent 0)',
+        backgroundSize: '12px 12px',
+    },
+    dark: { backgroundColor: '#1f2937' },
+    light: { backgroundColor: '#ffffff' },
+})[logoBg.value]);
+
 // Opened with a throwaway query, so the site's page cache serves the page as it
 // is now, straight after a save, not a copy from before it.
 const openFresh = (url) => window.open(`${url}${url.includes('?') ? '&' : '?'}win=${Date.now()}`, '_blank', 'noopener');
@@ -948,7 +970,9 @@ function deleteGroup(group) {
                                 </label>
                             </div>
                             <div class="mt-3 flex flex-wrap items-center gap-3">
-                                <img v-if="logoPreview" :src="logoPreview" alt="" class="h-10 w-auto max-w-[140px] object-contain" />
+                                <span v-if="logoPreview" class="flex h-12 w-[156px] items-center justify-center rounded-md border border-gray-200 p-1" :style="logoTileStyle">
+                                    <img :src="logoPreview" alt="" class="max-h-full max-w-full object-contain" />
+                                </span>
                                 <button type="button" :disabled="busy" @click="savePartner(selected)" class="h-10 rounded-lg bg-[#16C3D9] px-4 text-sm font-bold text-[#06242A] disabled:opacity-50">
                                     {{ busy ? 'Saving…' : (editing ? 'Save partner' : 'Add partner') }}
                                 </button>
@@ -962,6 +986,16 @@ function deleteGroup(group) {
                         <div class="flex flex-wrap items-center gap-2 border-b border-gray-100 px-4 py-3">
                             <h4 class="text-xs font-bold uppercase tracking-wider text-gray-500">Partners</h4>
                             <span class="text-xs text-gray-400">Top to bottom is the order they appear on the page.</span>
+                            <span class="flex-1"></span>
+                            <span class="text-xs text-gray-500">Logo background</span>
+                            <span class="inline-flex overflow-hidden rounded-lg border border-gray-200" role="group" aria-label="Logo background">
+                                <button
+                                    v-for="b in LOGO_BGS" :key="b.key" type="button" @click="logoBg = b.key"
+                                    :aria-pressed="logoBg === b.key"
+                                    class="px-2.5 py-1 text-xs font-semibold"
+                                    :class="logoBg === b.key ? 'bg-gray-900 text-white' : 'bg-white text-gray-600 hover:bg-gray-50'"
+                                >{{ b.label }}</button>
+                            </span>
                         </div>
 
                         <div v-if="selected.partners.length" class="divide-y divide-gray-100">
@@ -981,8 +1015,10 @@ function deleteGroup(group) {
                                     <button type="button" :disabled="i === selected.partners.length - 1" @click="movePartner(selected, i, 1)" class="grid h-5 w-7 place-items-center rounded border border-gray-200 text-[9px] text-gray-500 disabled:opacity-30 hover:enabled:border-[#16C3D9] hover:enabled:text-[#0B7A8A]" aria-label="Move down">▼</button>
                                 </span>
 
-                                <img v-if="p.logo_url" :src="p.logo_url" alt="" class="h-10 w-auto max-w-[140px] shrink-0 object-contain" />
-                                <span v-else class="shrink-0 rounded bg-gray-100 px-2 py-1 text-[11px] text-gray-500">no logo</span>
+                                <span v-if="p.logo_url" class="flex h-12 w-[156px] shrink-0 items-center justify-center rounded-md border border-gray-200 p-1" :style="logoTileStyle">
+                                    <img :src="p.logo_url" alt="" class="max-h-full max-w-full object-contain" />
+                                </span>
+                                <span v-else class="flex h-12 w-[156px] shrink-0 items-center justify-center rounded-md border border-dashed border-gray-200 text-[11px] text-gray-400">no logo</span>
 
                                 <div class="min-w-0 flex-1">
                                     <p class="truncate text-sm font-semibold text-gray-900">{{ p.text || '—' }}</p>
