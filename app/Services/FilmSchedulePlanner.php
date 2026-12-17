@@ -311,6 +311,9 @@ class FilmSchedulePlanner
             'date' => $tbc ? null : $day,
             'start' => $tbc ? null : $time,
             'kind' => self::CATEGORY_KIND[mb_strtolower(trim((string) $location->category))] ?? null,
+            // No ticket link yet. The site's schedule page breaks on a public
+            // session with no button, and every film site offers this one.
+            'button' => 'coming-soon',
         ];
     }
 

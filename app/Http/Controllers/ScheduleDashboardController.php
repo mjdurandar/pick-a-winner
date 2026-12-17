@@ -346,7 +346,9 @@ class ScheduleDashboardController extends Controller
             // The film site's map colours each pin by kind and breaks when a
             // published session has none, so a public session must have one.
             'kind' => ['nullable', 'required_if_accepted:published', 'string', 'max:100', 'regex:/^[a-z0-9_\-]+$/'],
-            'button' => ['nullable', 'string', 'max:100', 'regex:/^[a-z0-9_\-]+$/'],
+            // The film site's schedule labels the session's button from this
+            // and crashes the whole page when a public one has none.
+            'button' => ['nullable', 'required_if_accepted:published', 'string', 'max:100', 'regex:/^[a-z0-9_\-]+$/'],
             'latitude' => ['nullable', 'numeric', 'between:-90,90'],
             'longitude' => ['nullable', 'numeric', 'between:-180,180'],
             // An image in the film site's media library, by its id. The site
@@ -354,6 +356,7 @@ class ScheduleDashboardController extends Controller
             'hosted_by' => ['nullable', 'integer', 'min:1'],
         ], [
             'kind.required_if_accepted' => 'Choose the kind of show. The film site\'s map needs it to colour the pin.',
+            'button.required_if_accepted' => 'Choose the button on the schedule. The film site\'s schedule page breaks on a public session without one.',
             'date.required_unless' => 'Give the date, or tick "Date to be confirmed".',
             'start.required_unless' => 'Give the start time, or tick "Date to be confirmed".',
             'ticket_link.url' => 'The ticket link has to be a full web address, starting https://',

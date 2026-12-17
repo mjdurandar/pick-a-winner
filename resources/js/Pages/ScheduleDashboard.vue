@@ -958,11 +958,12 @@ async function trash() {
 
                 <div class="grid gap-4 sm:grid-cols-2">
                     <label class="block">
-                        <span class="mb-1 block text-xs font-bold text-gray-600">Button on the schedule</span>
+                        <span class="mb-1 block text-xs font-bold text-gray-600">Button on the schedule{{ form.published ? ' *' : '' }}</span>
                         <select v-model="form.button" class="h-10 w-full rounded-lg border-gray-200 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]">
                             <option value="">Not set</option>
                             <option v-for="b in withCurrent(buttons, form.button)" :key="b.value" :value="b.value">{{ b.label }}</option>
                         </select>
+                        <span v-if="form.errors.button" class="mt-1 block text-xs text-red-600">{{ form.errors.button }}</span>
                     </label>
                     <label class="block">
                         <span class="mb-1 block text-xs font-bold text-gray-600">Kind of show{{ form.published ? ' *' : '' }}</span>
