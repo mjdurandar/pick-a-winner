@@ -606,6 +606,10 @@ async function addWin() {
     }
 }
 
+// The edit form is a native dialog, which sits above the page's loading
+// overlay, so the bin button shows its own spinner while the site works.
+const trashing = ref(false);
+
 async function trash() {
     const s = editing.value;
     if (!s) return;
@@ -620,12 +624,14 @@ async function trash() {
     if (!ok.isConfirmed) return;
 
     loadingWhat.value = 'Removing from the film site…';
+    trashing.value = true;
     router.delete(r('schedules.destroy', { session: s.id }), {
         preserveScroll: true,
         only: ['sessions', 'flash', 'errors', 'loadError'],
         onSuccess: () => {
             if (!page.props.flash?.error) showForm.value = false;
         },
+        onFinish: () => { trashing.value = false; },
     });
 }
 </script>
@@ -1110,10 +1116,13 @@ async function trash() {
 
             <template #footer>
                 <button
-                    v-if="editing" type="button" @click="trash"
-                    class="mr-auto h-10 rounded-lg px-3 text-sm font-semibold text-red-600 hover:bg-red-50"
-                >Move to bin</button>
-                <button type="button" @click="showForm = false" class="h-10 rounded-lg px-4 text-sm font-semibold text-gray-600 hover:bg-gray-100">
+                    v-if="editing" type="button" @click="trash" :disabled="trashing || form.processing"
+                    class="mr-auto flex h-10 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-red-600 hover:bg-red-50 disabled:cursor-wait disabled:opacity-70"
+                >
+                    <svg v-if="trashing" class="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" /><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" /></svg>
+                    {{ trashing ? 'Moving to bin…' : 'Move to bin' }}
+                </button>
+                <button type="button" :disabled="trashing" @click="showForm = false" class="h-10 rounded-lg px-4 text-sm font-semibold text-gray-600 hover:bg-gray-100 disabled:opacity-50">
                     Cancel
                 </button>
                 <button

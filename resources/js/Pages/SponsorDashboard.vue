@@ -273,6 +273,11 @@ function savePartner(group) {
     });
 }
 
+// Which delete is running, so its button can show a spinner as well as the
+// overlay: "group:index" for a partner, the group id for a group.
+const removing = ref(null);
+const deletingGroup = ref(null);
+
 function removePartner(group, partner) {
     Swal.fire({
         title: 'Remove this partner?',
@@ -285,9 +290,12 @@ function removePartner(group, partner) {
         confirmButtonColor: '#dc2626',
     }).then((res) => {
         if (!res.isConfirmed) return;
+        loadingWhat.value = 'Removing the partner from WordPress…';
+        removing.value = `${group.id}:${partner.index}`;
         router.delete(r('sponsorDashboard.partners.destroy', { group: group.id, index: partner.index }), {
             preserveScroll: true,
             ...AFTER_PARTNER,
+            onFinish: () => { removing.value = null; },
         });
     });
 }
@@ -596,7 +604,13 @@ function deleteGroup(group) {
         confirmButtonColor: '#dc2626',
     }).then((res) => {
         if (!res.isConfirmed) return;
-        router.delete(r('sponsorDashboard.groups.destroy', { group: group.id }), { preserveScroll: true, ...AFTER_PAGE });
+        loadingWhat.value = `Deleting "${group.title}" in WordPress…`;
+        deletingGroup.value = group.id;
+        router.delete(r('sponsorDashboard.groups.destroy', { group: group.id }), {
+            preserveScroll: true,
+            ...AFTER_PAGE,
+            onFinish: () => { deletingGroup.value = null; },
+        });
     });
 }
 </script>
@@ -881,7 +895,10 @@ function deleteGroup(group) {
                                     class="flex h-10 cursor-not-allowed items-center rounded-lg border border-gray-100 px-4 text-sm font-semibold text-gray-300"
                                 >View on site</span>
                                 <a v-if="adminUrl(selected)" :href="adminUrl(selected)" target="_blank" class="flex h-10 items-center rounded-lg border border-gray-200 px-4 text-sm font-semibold text-gray-700 hover:bg-gray-50">Open in WordPress</a>
-                                <button type="button" @click="deleteGroup(selected)" class="h-10 rounded-lg border border-gray-200 px-4 text-sm font-semibold text-red-700 hover:border-red-300 hover:bg-red-50">Delete</button>
+                                <button type="button" :disabled="deletingGroup === selected.id" @click="deleteGroup(selected)" class="flex h-10 items-center gap-2 rounded-lg border border-gray-200 px-4 text-sm font-semibold text-red-700 hover:border-red-300 hover:bg-red-50 disabled:cursor-wait disabled:opacity-70">
+                                    <svg v-if="deletingGroup === selected.id" class="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" /><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" /></svg>
+                                    {{ deletingGroup === selected.id ? 'Deleting…' : 'Delete' }}
+                                </button>
                             </div>
                         </div>
 
@@ -1029,7 +1046,10 @@ function deleteGroup(group) {
 
                                 <div class="flex shrink-0 gap-2">
                                     <button type="button" @click="startEdit(selected, p)" class="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50">Edit</button>
-                                    <button type="button" @click="removePartner(selected, p)" class="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold text-red-700 hover:border-red-300 hover:bg-red-50">Remove</button>
+                                    <button type="button" :disabled="removing === `${selected.id}:${p.index}`" @click="removePartner(selected, p)" class="flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold text-red-700 hover:border-red-300 hover:bg-red-50 disabled:cursor-wait disabled:opacity-70">
+                                        <svg v-if="removing === `${selected.id}:${p.index}`" class="h-3.5 w-3.5 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" /><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" /></svg>
+                                        {{ removing === `${selected.id}:${p.index}` ? 'Removing…' : 'Remove' }}
+                                    </button>
                                 </div>
                             </div>
                         </div>
