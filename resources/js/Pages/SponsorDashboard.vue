@@ -1,10 +1,11 @@
 <script setup>
-import { ref, computed, watch, onUnmounted } from 'vue';
+import { ref, reactive, computed, watch, onUnmounted } from 'vue';
 import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import FilmStepper from '@/Components/FilmStepper.vue';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import Modal from '@/Components/Modal.vue';
 import Swal from 'sweetalert2';
+import WordPressLoading from '@/Components/WordPressLoading.vue';
 
 const props = defineProps({
     driver: { type: String, default: 'mock' },
@@ -200,13 +201,62 @@ const logo = ref(null);
 const logoPreview = ref(null);
 const logoError = ref(null);
 const busy = ref(false);
+// A logo already in the film site's media library, chosen instead of a file.
+const logoId = ref(null);
+const logoFile = ref(null);
 
 function resetForm() {
     form.value = { website_url: '', text: '', max_height: 100 };
     logo.value = null;
+    logoId.value = null;
     logoPreview.value = null;
     logoError.value = null;
     editing.value = null;
+    library.open = false;
+    if (logoFile.value) logoFile.value.value = '';
+}
+
+// -- media library --------------------------------------------------------------
+// The film site's own media library, read live a page at a time, as on the
+// Schedules host logo. Choosing one only points the partner at it: nothing is
+// uploaded, copied or kept in this app.
+const library = reactive({ open: false, items: [], page: 0, pages: 0, search: '', loading: false, error: '' });
+
+async function loadLibrary(reset = false) {
+    if (library.loading) return;
+    library.loading = true;
+    library.error = '';
+    try {
+        const page = reset ? 1 : library.page + 1;
+        const { data } = await window.axios.get(r('sponsorDashboard.media', { search: library.search || undefined, page }));
+        library.items = reset ? data.items : [...library.items, ...data.items];
+        library.page = data.page;
+        library.pages = data.pages;
+    } catch (e) {
+        library.error = e?.response?.data?.message || 'The media library could not be read from WordPress. Try again.';
+    } finally {
+        library.loading = false;
+    }
+}
+
+function toggleLibrary() {
+    library.open = !library.open;
+    if (library.open && !library.items.length) loadLibrary(true);
+}
+
+let librarySearchTimer = null;
+function searchLibrary() {
+    clearTimeout(librarySearchTimer);
+    librarySearchTimer = setTimeout(() => loadLibrary(true), 350);
+}
+
+function chooseLibraryLogo(m) {
+    logoId.value = m.id;
+    logo.value = null;
+    logoError.value = null;
+    logoPreview.value = m.url;
+    library.open = false;
+    if (logoFile.value) logoFile.value.value = '';
 }
 
 function startAdd(group) {
@@ -241,16 +291,32 @@ function pickLogo(e) {
     }
 
     logo.value = file;
+    if (file) logoId.value = null;
     logoPreview.value = file ? URL.createObjectURL(file) : logoPreview.value;
 }
 
 function savePartner(group) {
+    // Every partner on every film site has a logo: it is the only thing the
+    // partners page shows. Said here, before anything is sent.
+    if (!editing.value && !logo.value && !logoId.value) {
+        logoError.value = 'Add a logo: upload one, or choose one from the media library.';
+        return;
+    }
+
+    // "www.example.com" becomes a working link rather than a refusal.
+    let website = String(form.value.website_url ?? '').trim();
+    if (website && !/^https?:\/\//i.test(website)) website = `https://${website}`;
+    form.value.website_url = website;
+
+    const height = Number(form.value.max_height);
     const data = {
-        website_url: form.value.website_url,
+        website_url: website,
         text: form.value.text,
-        max_height: form.value.max_height ?? 100,
+        // Every live partner has one; blank or out of range falls back to the default.
+        max_height: height >= 20 && height <= 600 ? height : 100,
     };
     if (logo.value) data.logo = logo.value;
+    else if (logoId.value) data.logo_id = logoId.value;
 
     const url = editing.value
         ? r('sponsorDashboard.partners.update', { group: group.id, index: editing.value.index })
@@ -319,7 +385,36 @@ function openNewGroup() {
     showNewGroup.value = true;
 }
 
-function saveGroup() {
+async function saveGroup() {
+    // A new group has no partners yet, so published it would put an empty
+    // heading on the page. Every live published group has partners.
+    if (newGroup.value.status === 'publish') {
+        const res = await Swal.fire({
+            title: 'Publish an empty group?',
+            text: 'A new group has no partners yet, so the page would show its heading with nothing under it. Create it as a draft, add the partners, then publish.',
+            icon: 'warning',
+            showCancelButton: true,
+            showDenyButton: true,
+            confirmButtonText: 'Create as a draft',
+            denyButtonText: 'Publish anyway',
+            cancelButtonText: 'Go back',
+            confirmButtonColor: '#111827',
+        });
+        if (res.isDismissed) return;
+        if (res.isConfirmed) newGroup.value.status = 'draft';
+    }
+    if (!newGroup.value.regions?.length) {
+        const res = await Swal.fire({
+            title: 'No region',
+            text: 'This group is not tagged with a region, so the region filters here will not find it. Create it anyway?',
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: 'Create anyway',
+            cancelButtonText: 'Go back and choose one',
+        });
+        if (!res.isConfirmed) return;
+    }
+
     busy.value = true;
     router.post(r('sponsorDashboard.groups.store'), newGroup.value, {
         preserveScroll: true,
@@ -514,13 +609,21 @@ function saveGroupEdit(group) {
  */
 function toggleStatus(group) {
     const publishing = group.status !== 'publish';
+    // What the site expects of a public group, said before it goes live.
+    const gaps = publishing ? [
+        !group.partners.length && 'It has no partners yet, so the page would show an empty heading.',
+        group.partners.some((p) => !p.logo_url) && 'A partner in it has no logo, so it shows as a blank space.',
+        !group.regions?.length && 'It is not tagged with a region.',
+    ].filter(Boolean) : [];
 
     Swal.fire({
-        title: publishing ? 'Publish this group?' : 'Unpublish this group?',
-        text: publishing
-            ? 'It appears on the partners page straight away.'
+        title: publishing ? (gaps.length ? 'Publish it as it is?' : 'Publish this group?') : 'Unpublish this group?',
+        html: publishing
+            ? (gaps.length
+                ? '<ul style="text-align:left;margin:0 auto;max-width:24rem;list-style:disc;padding-left:1.25rem">' + gaps.map((g) => `<li>${g}</li>`).join('') + '</ul>'
+                : 'It appears on the partners page straight away.')
             : 'It comes off the partners page. Nothing in it is deleted.',
-        icon: 'question',
+        icon: gaps.length ? 'warning' : 'question',
         showCancelButton: true,
         confirmButtonText: publishing ? 'Publish' : 'Unpublish',
     }).then((res) => {
@@ -622,15 +725,7 @@ function deleteGroup(group) {
          takes seconds. Block the screen while it runs so nothing is clicked
          twice and nobody wonders whether it worked. -->
     <Teleport to="body">
-        <div v-if="loading" class="fixed inset-0 z-50 flex items-center justify-center bg-gray-900/30">
-            <div class="flex items-center gap-3 rounded-lg bg-white px-5 py-4 shadow-lg">
-                <svg class="h-5 w-5 animate-spin text-[#0B7A8A]" viewBox="0 0 24 24" fill="none">
-                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
-                </svg>
-                <span class="text-sm font-medium text-gray-800">{{ loadingWhat }}</span>
-            </div>
-        </div>
+        <WordPressLoading v-if="loading" overlay :title="loadingWhat" />
     </Teleport>
 
     <AuthenticatedLayout>
@@ -748,20 +843,7 @@ function deleteGroup(group) {
             <!-- ============================================================
                  Groups on the left, the chosen one on the right.
                  ============================================================ -->
-            <div
-                v-if="!loaded && !siteError"
-                class="flex flex-col items-center justify-center gap-3 rounded-xl bg-white px-6 py-20 text-center shadow-card"
-                role="status" aria-live="polite"
-            >
-                <svg class="h-9 w-9 animate-spin text-[#16C3D9]" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-                    <path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
-                </svg>
-                <p class="text-sm font-bold text-gray-900">
-                    Loading partners<span v-if="siteLabel"> from {{ siteLabel }}</span>…
-                </p>
-                <p class="text-xs text-gray-500">They are read live from the film site, so this can take a few seconds.</p>
-            </div>
+            <WordPressLoading v-if="!loaded && !siteError" :title="`Loading partners${siteLabel ? ` from ${siteLabel}` : ''}…`" />
 
             <div v-if="loaded && !loadError && !siteError" class="grid gap-4 lg:grid-cols-[330px_minmax(0,1fr)]">
 
@@ -968,10 +1050,14 @@ function deleteGroup(group) {
                             <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                                 <label class="block">
                                     <span class="text-xs font-bold text-gray-600">Logo</span>
-                                    <input type="file" accept="image/*" @change="pickLogo" class="mt-1 w-full text-sm text-gray-600 file:mr-3 file:rounded-md file:border-0 file:bg-gray-200 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-gray-700" />
+                                    <input ref="logoFile" type="file" accept="image/*" @change="pickLogo" class="mt-1 w-full text-sm text-gray-600 file:mr-3 file:rounded-md file:border-0 file:bg-gray-200 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-gray-700" />
+                                    <button v-if="isLive" type="button" @click="toggleLibrary" class="mt-1.5 text-xs font-semibold text-[#0B7A8A] underline">
+                                        {{ library.open ? 'Close media library' : 'or choose from the media library' }}
+                                    </button>
                                     <span v-if="logoError" class="mt-1 block text-[11px] font-semibold text-red-700">{{ logoError }}</span>
+                                    <span v-else-if="logoId" class="mt-1 block text-[11px] text-emerald-700">Chosen from the media library.</span>
                                     <span v-else-if="editing" class="mt-1 block text-[11px] text-gray-400">Leave empty to keep the current logo.</span>
-                                    <span v-else class="mt-1 block text-[11px] text-gray-400">JPG, PNG, GIF, SVG or WebP, up to {{ maxLogoMb }} MB.</span>
+                                    <span v-else class="mt-1 block text-[11px] text-gray-400">JPG, PNG, GIF, SVG or WebP, up to {{ maxLogoMb }} MB. Uploads go straight to WordPress.</span>
                                 </label>
                                 <label class="block">
                                     <span class="text-xs font-bold text-gray-600">Website</span>
@@ -985,6 +1071,32 @@ function deleteGroup(group) {
                                     <span class="text-xs font-bold text-gray-600">Max height (px)</span>
                                     <input v-model.number="form.max_height" type="number" min="20" max="600" class="mt-1 w-full rounded-lg border-gray-300 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]" />
                                 </label>
+                            </div>
+                            <div v-if="library.open" class="mt-3 rounded-lg border border-gray-200 bg-white p-3">
+                                <input
+                                    v-model="library.search" @input="searchLibrary" type="search" placeholder="Search the media library"
+                                    class="h-9 w-full rounded-lg border-gray-200 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]"
+                                />
+                                <p v-if="library.error" class="mt-2 text-xs text-red-600">{{ library.error }}</p>
+                                <div class="mt-3 grid max-h-72 grid-cols-3 gap-2 overflow-y-auto sm:grid-cols-5 lg:grid-cols-8">
+                                    <button
+                                        v-for="m in library.items" :key="m.id" type="button" @click="chooseLibraryLogo(m)" :title="m.title"
+                                        class="flex h-20 items-center justify-center rounded-md border p-1"
+                                        :class="logoId === m.id ? 'border-[#16C3D9] ring-2 ring-[#16C3D9]' : 'border-gray-200 hover:border-[#16C3D9]'"
+                                        :style="logoTileStyle"
+                                    >
+                                        <img :src="m.thumb" alt="" loading="lazy" class="max-h-full max-w-full object-contain" />
+                                    </button>
+                                </div>
+                                <div v-if="library.loading" class="mt-3 flex items-center gap-2 text-xs text-gray-500">
+                                    <svg class="h-4 w-4 animate-spin text-[#0B7A8A]" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" /><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" /></svg>
+                                    Reading the media library from WordPress… this can take a few seconds.
+                                </div>
+                                <p v-else-if="!library.items.length && !library.error" class="mt-2 text-xs text-gray-500">No images found.</p>
+                                <button
+                                    v-if="library.page < library.pages" type="button" :disabled="library.loading" @click="loadLibrary()"
+                                    class="mt-3 text-xs font-semibold text-[#0B7A8A] underline disabled:opacity-50"
+                                >Load more</button>
                             </div>
                             <div class="mt-3 flex flex-wrap items-center gap-3">
                                 <span v-if="logoPreview" class="flex h-12 w-[156px] items-center justify-center rounded-md border border-gray-200 p-1" :style="logoTileStyle">

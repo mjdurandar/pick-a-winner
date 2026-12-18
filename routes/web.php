@@ -175,6 +175,7 @@ Route::middleware(['auth', RoleMiddleware::class.':admin'])->group(function () {
 
     // A partner is a row inside a group, addressed by its position. POST
     // rather than PATCH because every one of these carries a file upload.
+    Route::get('/sponsor-dashboard/media', [SponsorDashboardController::class, 'media'])->middleware('throttle:60,1')->name('sponsorDashboard.media');
     Route::post('/sponsor-dashboard/groups/{group}/partners', [SponsorDashboardController::class, 'storePartner'])->whereNumber('group')->name('sponsorDashboard.partners.store');
     // Before the {index} routes, and {index} is digits-only: otherwise the
     // literal "order" matches as an index and never reaches this action.

@@ -74,8 +74,10 @@ class ScheduleDashboardController extends Controller
             $regions = array_values(array_filter(array_map('trim', explode(',', (string) $film['regions']))));
             $film['region_ids'] = array_values(array_filter(array_map(fn ($r) => $this->termId('region', $r), $regions)));
             $filters['region'] = $film['region_ids'] ? implode(',', $film['region_ids']) : null;
-            $filters['season'] = $this->termId('season', $film['season']);
-            $film['season_id'] = $filters['season'];
+            $film['season_id'] = $this->termId('season', $film['season']);
+            // The film's season to start with; the page's Season filter can
+            // then ask for another one, or any ('').
+            $filters['season'] = $request->has('season') ? ($request->integer('season') ?: null) : $film['season_id'];
             $film['steps'] = FilmSetupController::stepsDone($event, $this->sites);
         } elseif (! $request->has('season') && $hasSite) {
             // Without a season the list is every show the tour has ever run.
@@ -339,7 +341,9 @@ class ScheduleDashboardController extends Controller
             // Keys the film site defines (America/New_York, buy-tickets). The
             // site itself refuses one it does not offer; this only keeps
             // anything that is not shaped like a key from being sent at all.
-            'time_zone' => ['nullable', 'string', 'max:100', 'regex:/^[A-Za-z0-9_\/+\-. ]+$/'],
+            // Every public session on every film site has one; the theme
+            // works the local time out from it.
+            'time_zone' => ['nullable', 'required_if_accepted:published', 'string', 'max:100', 'regex:/^[A-Za-z0-9_\/+\-. ]+$/'],
             'time_zone_manual' => ['nullable', 'string', 'max:100'],
             'ticket_link' => ['nullable', 'url:http,https', 'max:2000'],
             'facebook_link' => ['nullable', 'url:http,https', 'max:2000'],
@@ -356,6 +360,7 @@ class ScheduleDashboardController extends Controller
             'hosted_by' => ['nullable', 'integer', 'min:1'],
         ], [
             'kind.required_if_accepted' => 'Choose the kind of show. The film site\'s map needs it to colour the pin.',
+            'time_zone.required_if_accepted' => 'Choose the time zone. The film site works out the show\'s local time from it.',
             'button.required_if_accepted' => 'Choose the button on the schedule. The film site\'s schedule page breaks on a public session without one.',
             'date.required_unless' => 'Give the date, or tick "Date to be confirmed".',
             'start.required_unless' => 'Give the start time, or tick "Date to be confirmed".',

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Services\WordPress\FilmSites;
 use App\Services\WordPress\SponsorRepository;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -354,6 +355,30 @@ class SponsorDashboardController extends Controller
 
     // -- partners within a group ---------------------------------------------
 
+    /**
+     * The film site's media library, a page at a time, to choose a partner's
+     * logo from what is already there. Read live; nothing is kept here.
+     */
+    public function media(Request $request): JsonResponse
+    {
+        if (! $this->useSite($request)) {
+            return response()->json(['message' => $this->siteProblem($request, 'so the media library cannot be read')], 422);
+        }
+
+        if ($this->sites->isMock()) {
+            return response()->json(['items' => [], 'page' => 1, 'pages' => 0, 'total' => 0]);
+        }
+
+        try {
+            return response()->json($this->sites->schedules((string) $this->siteKey)->media(
+                trim((string) $request->query('search', '')) ?: null,
+                max(1, $request->integer('page', 1)),
+            ));
+        } catch (Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 502);
+        }
+    }
+
     public function storePartner(Request $request, int $group): RedirectResponse
     {
         $data = $this->validatedPartner($request, logoRequired: true);
@@ -363,7 +388,7 @@ class SponsorDashboardController extends Controller
             // written would orphan an image in the media library.
             $this->partners()->assertWritable();
 
-            if ($logo = $this->uploadLogo($request)) {
+            if ($logo = $this->chosenLogo($data) ?? $this->uploadLogo($request)) {
                 $data = array_merge($data, $logo);
             }
 
@@ -380,7 +405,7 @@ class SponsorDashboardController extends Controller
         return $this->onSite($request, function () use ($request, $group, $index, $data) {
             $this->partners()->assertWritable();
 
-            if ($logo = $this->uploadLogo($request)) {
+            if ($logo = $this->chosenLogo($data) ?? $this->uploadLogo($request)) {
                 $data = array_merge($data, $logo);
             }
 
@@ -438,12 +463,36 @@ class SponsorDashboardController extends Controller
             'website_url' => ['nullable', 'url', 'max:1024'],
             'text' => ['nullable', 'string', 'max:255'],
             'max_height' => ['nullable', 'integer', 'between:20,600'],
-            'logo' => [$logoRequired ? 'required' : 'nullable', 'image', 'mimes:jpeg,jpg,png,gif,svg,webp', 'max:'.self::MAX_LOGO_KB],
+            // A logo already in the site's media library, by its id, instead of a new file.
+            'logo_id' => ['nullable', 'integer', 'min:1'],
+            'logo' => [$logoRequired ? 'required_without:logo_id' : 'nullable', 'nullable', 'image', 'mimes:jpeg,jpg,png,gif,svg,webp', 'max:'.self::MAX_LOGO_KB],
         ], [
-            'logo.required' => 'A partner needs a logo — that is the only thing the partners page actually shows.',
+            'logo.required_without' => 'A partner needs a logo — upload one or choose one from the media library. It is the only thing the partners page actually shows.',
             'logo.max' => 'That logo is too large. The limit is '.rtrim(rtrim(number_format(self::MAX_LOGO_KB / 1024, 1), '0'), '.').' MB — try resizing it or exporting at a lower quality.',
             'logo.image' => 'That logo is not an image file. Use a JPG, PNG, GIF, SVG or WebP.',
         ]);
+    }
+
+    /**
+     * A logo chosen from the site's media library: checked to be an image that
+     * is really there, so a partner never points at nothing.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array{logo_id: int, logo_url: string}|null
+     */
+    private function chosenLogo(array $data): ?array
+    {
+        if (empty($data['logo_id']) || $this->sites->isMock()) {
+            return null;
+        }
+
+        $media = $this->sites->schedules((string) $this->siteKey)->mediaById((int) $data['logo_id']);
+
+        if (! $media) {
+            throw new \RuntimeException('That logo is no longer in the media library, or is not an image. Choose another one.');
+        }
+
+        return ['logo_id' => $media['id'], 'logo_url' => $media['full']];
     }
 
     /**

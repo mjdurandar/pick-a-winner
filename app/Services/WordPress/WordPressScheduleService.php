@@ -150,6 +150,29 @@ class WordPressScheduleService
     }
 
     /** @return array<string, mixed> */
+    /**
+     * One image from the site's media library, or null when there is no such
+     * image there (deleted, not an image, or an id from another site).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function mediaById(int $id): ?array
+    {
+        $response = $this->request()->get($this->endpoint('/wp/v2/media/'.$id), [
+            '_fields' => 'id,title,source_url,mime_type,media_type,media_details,alt_text',
+        ]);
+
+        if ($response->status() === 404) {
+            return null;
+        }
+
+        if ($response->failed()) {
+            throw new RuntimeException($this->reason($response->json(), $response->status()));
+        }
+
+        return ($response->json('media_type') === 'image') ? self::mediaItem($response->json()) : null;
+    }
+
     private static function mediaItem(array $m): array
     {
         $sizes = $m['media_details']['sizes'] ?? [];

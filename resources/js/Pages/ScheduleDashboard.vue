@@ -6,6 +6,7 @@ import SchedulePlanPanel from '@/Components/SchedulePlanPanel.vue';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import Modal from '@/Components/Modal.vue';
 import MapPinPicker from '@/Components/MapPinPicker.vue';
+import WordPressLoading from '@/Components/WordPressLoading.vue';
 import Swal from 'sweetalert2';
 
 /**
@@ -113,9 +114,39 @@ const regionChoices = (current) => sortedTerms('region').filter((t) => !props.fi
     || props.film.region_ids.includes(t.id) || t.id === Number(current));
 const seasons = computed(() => [...(props.taxonomies?.season ?? [])].sort((a, b) => b.name.localeCompare(a.name, undefined, { numeric: true })));
 
+// -- a film's filters ---------------------------------------------------------
+// The same as a film's Partners. The public sees a session only when it is
+// published AND the site has a schedule page for its region and season:
+//   Published    published and on a schedule page: live (the default)
+//   Unpublished  published, but no page lists its region and season
+//   Draft        a draft in WordPress: never shown
+// Region narrows to one of the film's regions; Season asks the site again.
+const SHOW = [
+    { key: 'live', label: 'Published', hint: 'live on the website' },
+    { key: 'unplaced', label: 'Unpublished', hint: 'no schedule page lists it' },
+    { key: 'draft', label: 'Draft', hint: 'draft in WordPress' },
+    { key: 'all', label: 'All', hint: '' },
+];
+const showFilter = ref('live');
+const regionFilter = ref('');
+const showLabel = computed(() => SHOW.find((o) => o.key === showFilter.value));
+const filmRegions = computed(() => (props.film?.region_ids ?? []).map((id) => ({ id, name: termName('region', id) })));
+
+const shownSessions = computed(() => {
+    if (!props.film) return props.sessions;
+    return props.sessions.filter((s) => {
+        const onPage = !!schedulePageFor(s);
+        if (showFilter.value === 'live' && !(s.published && onPage)) return false;
+        if (showFilter.value === 'unplaced' && !(s.published && !onPage)) return false;
+        if (showFilter.value === 'draft' && s.published) return false;
+        if (regionFilter.value && s.region !== Number(regionFilter.value)) return false;
+        return true;
+    });
+});
+
 const today = new Date().toISOString().slice(0, 10);
-const upcoming = computed(() => props.sessions.filter((s) => s.tbc || !s.date || s.date >= today));
-const past = computed(() => props.sessions.filter((s) => !s.tbc && s.date && s.date < today).reverse());
+const upcoming = computed(() => shownSessions.value.filter((s) => s.tbc || !s.date || s.date >= today));
+const past = computed(() => shownSessions.value.filter((s) => !s.tbc && s.date && s.date < today).reverse());
 const missingDetails = computed(() => props.sessions.filter((s) => !s.has_details).length);
 
 function formatDate(d) {
@@ -434,7 +465,59 @@ watch(() => [form.location, form.season], () => {
     form.title = [form.location.trim(), yr].filter(Boolean).join(' - ');
 });
 
+// What the film site needs before a session can be public. WordPress marks
+// none of these required, but the theme expects every public session to have
+// them (every live one does), and a missing button or time zone has taken a
+// whole schedule page down. Checked here so the admin is told in plain words
+// before anything is sent; the server checks the same again.
+const neededForPublic = computed(() => [
+    [!form.region, 'Region'],
+    [!form.season, 'Season'],
+    [!String(form.location ?? '').trim(), 'Town'],
+    [!form.tbc && !form.date, 'Date (or tick "Date to be confirmed")'],
+    [!form.tbc && !form.start, 'Start time (or tick "Date to be confirmed")'],
+    [!form.time_zone, 'Time zone'],
+    [!form.kind, 'Kind of show'],
+    [!form.button, 'Button on the schedule'],
+].filter(([missing]) => missing).map(([, label]) => label));
+
+const noPin = computed(() => form.latitude === '' || form.latitude === null || form.longitude === '' || form.longitude === null);
+
+async function checkBeforeSave() {
+    if (form.published && neededForPublic.value.length) {
+        const res = await Swal.fire({
+            title: 'Not ready for the public schedule',
+            html: 'The film site needs these before this show can be public:<ul style="text-align:left;margin:12px auto 0;max-width:22rem;list-style:disc;padding-left:1.25rem">'
+                + neededForPublic.value.map((l) => `<li>${l}</li>`).join('')
+                + '</ul><p style="margin-top:12px;font-size:13px;color:#6b7280">Fill them in, or save it as a draft the public cannot see and finish it later.</p>',
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: 'Save as a draft',
+            cancelButtonText: 'Go back and fill them in',
+            confirmButtonColor: '#111827',
+        });
+        if (!res.isConfirmed) return false;
+        form.published = false;
+    }
+
+    if (form.published && noPin.value) {
+        const res = await Swal.fire({
+            title: 'No map pin',
+            text: 'Every show on the film site has a pin on the schedule map. Without one this show will not appear on the map. Use "Find on map" to add it, or save without a pin.',
+            icon: 'warning',
+            showCancelButton: true,
+            confirmButtonText: 'Save without a pin',
+            cancelButtonText: 'Go back and add a pin',
+        });
+        if (!res.isConfirmed) return false;
+    }
+
+    return true;
+}
+
 async function save() {
+    if (!(await checkBeforeSave())) return;
+
     if (copyUnchanged.value) {
         const ok = await Swal.fire({
             title: 'Same as the original',
@@ -472,6 +555,17 @@ async function save() {
             if (page.props.flash?.error) return;
             showForm.value = false;
             if (added) openWin(added);
+        },
+        // Some fields sit in a folded section, so list every problem at once
+        // rather than leave a red line where nobody is looking.
+        onError: (errors) => {
+            const list = [...new Set(Object.values(errors))];
+            Swal.fire({
+                title: 'Not saved',
+                html: '<ul style="text-align:left;margin:0 auto;max-width:26rem;list-style:disc;padding-left:1.25rem">'
+                    + list.map((m) => `<li>${String(m).replace(/</g, '&lt;')}</li>`).join('') + '</ul>',
+                icon: 'error',
+            });
         },
     };
 
@@ -640,15 +734,7 @@ async function trash() {
     <Head title="Schedules" />
 
     <Teleport to="body">
-        <div v-if="loading" class="fixed inset-0 z-[60] flex items-center justify-center bg-gray-900/30">
-            <div class="flex items-center gap-3 rounded-lg bg-white px-5 py-4 shadow-lg">
-                <svg class="h-5 w-5 animate-spin text-[#0B7A8A]" viewBox="0 0 24 24" fill="none">
-                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
-                </svg>
-                <span class="text-sm font-medium text-gray-800">{{ loadingWhat }}</span>
-            </div>
-        </div>
+        <WordPressLoading v-if="loading" overlay :title="loadingWhat" />
     </Teleport>
 
     <AuthenticatedLayout>
@@ -694,17 +780,34 @@ async function trash() {
             </div>
 
             <!-- Opened from a film: no choosing, the film says which -->
-            <div v-if="film" class="flex flex-wrap items-center gap-3 rounded-xl bg-white p-4 shadow-card">
-                <p class="min-w-0 flex-1 text-sm text-gray-700">
-                    Sessions on <b>{{ siteLabel || 'the website' }}</b> in
-                    <b>{{ film.regions }}</b> / <b>{{ film.season }}</b>
-                    <span v-if="loaded" class="text-gray-500">· {{ sessions.length }} session{{ sessions.length === 1 ? '' : 's' }}</span>
-                </p>
-                <input
-                    v-model="search" type="search" placeholder="Town or venue…" aria-label="Search sessions"
-                    class="h-10 w-56 rounded-lg border-gray-200 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]"
-                />
-                <Link :href="route('schedules.index')" class="text-xs font-semibold text-[#0B7A8A] underline">See every schedule</Link>
+            <div v-if="film" class="space-y-3 rounded-xl bg-white p-4 shadow-card">
+                <div class="flex flex-wrap items-center gap-3">
+                    <p class="min-w-0 flex-1 text-sm text-gray-700">
+                        Sessions on <b>{{ siteLabel || 'the website' }}</b>:
+                        <b>{{ showLabel.label.toLowerCase() }}</b><template v-if="showLabel.hint"> ({{ showLabel.hint }})</template>, in
+                        <b>{{ regionFilter ? termName('region', Number(regionFilter)) : (filmRegions.map((r) => r.name).filter(Boolean).join(', ') || film.regions) }}</b>,
+                        <b>{{ season ? termName('season', Number(season)) || film.season : 'any season' }}</b>
+                        <span v-if="loaded" class="text-gray-500">· {{ shownSessions.length }} of {{ sessions.length }} session{{ sessions.length === 1 ? '' : 's' }}</span>
+                    </p>
+                    <Link :href="route('schedules.index')" class="text-xs font-semibold text-[#0B7A8A] underline">See every schedule</Link>
+                </div>
+                <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                    <select v-model="showFilter" aria-label="Show" class="h-10 w-full rounded-lg border-gray-200 text-sm font-semibold focus:border-[#16C3D9] focus:ring-[#16C3D9]">
+                        <option v-for="o in SHOW" :key="o.key" :value="o.key">{{ o.label }}{{ o.hint ? ` — ${o.hint}` : '' }}</option>
+                    </select>
+                    <select v-model="regionFilter" aria-label="Region" class="h-10 w-full rounded-lg border-gray-200 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]">
+                        <option value="">All film regions</option>
+                        <option v-for="r in filmRegions" :key="r.id" :value="r.id">{{ r.name || `Region ${r.id}` }}</option>
+                    </select>
+                    <select v-model="season" aria-label="Season" class="h-10 w-full rounded-lg border-gray-200 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]">
+                        <option value="">Any season</option>
+                        <option v-for="t in seasons" :key="t.id" :value="t.id">{{ t.name }}{{ t.id === film.season_id ? ' (this film)' : '' }}</option>
+                    </select>
+                    <input
+                        v-model="search" type="search" placeholder="Town or venue…" aria-label="Search sessions"
+                        class="h-10 w-full rounded-lg border-gray-200 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]"
+                    />
+                </div>
             </div>
 
             <!-- The master sheet against this schedule, from the film page. -->
@@ -776,20 +879,12 @@ async function trash() {
             </div>
 
             <!-- Loading -->
-            <div v-if="!loaded && !siteError" role="status" class="flex items-center gap-3 rounded-xl bg-white p-6 shadow-card">
-                <svg class="h-5 w-5 animate-spin text-[#0B7A8A]" viewBox="0 0 24 24" fill="none">
-                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
-                </svg>
-                <p class="text-sm text-gray-600">
-                    Loading the schedule from {{ siteLabel || 'the film site' }}… It is read live from the site, so this
-                    can take a few seconds.
-                </p>
-            </div>
+            <WordPressLoading v-if="!loaded && !siteError" :title="`Loading the schedule from ${siteLabel || 'the film site'}…`" />
 
             <template v-if="loaded && !siteError && !loadError">
-                <div v-if="!sessions.length" class="rounded-xl bg-white p-10 text-center text-sm text-gray-500 shadow-card">
+                <div v-if="!shownSessions.length" class="rounded-xl bg-white p-10 text-center text-sm text-gray-500 shadow-card">
                     No sessions match these filters.
+                    <button v-if="film && showFilter !== 'all'" type="button" @click="showFilter = 'all'" class="mt-1 block w-full font-semibold text-[#0B7A8A] underline">Show all sessions</button>
                 </div>
 
                 <!-- Upcoming, then past -->
@@ -952,11 +1047,12 @@ async function trash() {
                     </div>
                     <div class="mt-3 grid gap-4 sm:grid-cols-2">
                         <label class="block">
-                            <span class="mb-1 block text-xs font-bold text-gray-600">Time zone</span>
+                            <span class="mb-1 block text-xs font-bold text-gray-600">Time zone{{ form.published ? ' *' : '' }}</span>
                             <select v-model="form.time_zone" class="h-10 w-full rounded-lg border-gray-200 text-sm focus:border-[#16C3D9] focus:ring-[#16C3D9]">
                                 <option value="">Not set</option>
                                 <option v-for="z in withCurrent(timeZones, form.time_zone)" :key="z.value" :value="z.value">{{ z.label }}</option>
                             </select>
+                            <span v-if="form.errors.time_zone" class="mt-1 block text-xs text-red-600">{{ form.errors.time_zone }}</span>
                         </label>
                         <p class="self-end pb-2 text-xs text-gray-500">The time is the venue's local time, as the audience sees it.</p>
                     </div>
@@ -1058,6 +1154,7 @@ async function trash() {
                         <div class="min-w-0 flex-1">
                             <p class="text-sm font-semibold text-gray-800">Map pin</p>
                             <p class="text-xs text-gray-500">Where this show sits on the film site's schedule map. Find the venue, or click the spot.</p>
+                            <p v-if="form.published && noPin" class="mt-1 text-xs font-semibold text-amber-700">No pin yet — this show will not appear on the map.</p>
                         </div>
                         <button
                             type="button" :disabled="place.busy" @click="findPlace"
@@ -1126,11 +1223,16 @@ async function trash() {
                     Cancel
                 </button>
                 <button
-                    type="submit" form="session-form" :disabled="form.processing"
-                    class="h-10 rounded-lg bg-[#16C3D9] px-5 text-sm font-bold text-[#06242A] hover:brightness-105 disabled:opacity-50"
+                    type="submit" form="session-form" :disabled="form.processing || trashing"
+                    class="flex h-10 items-center gap-2 rounded-lg bg-[#16C3D9] px-5 text-sm font-bold text-[#06242A] hover:brightness-105 disabled:cursor-wait disabled:opacity-70"
                 >
-                    {{ editing ? 'Save changes' : 'Add to schedule' }}
+                    <svg v-if="form.processing" class="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" /><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" /></svg>
+                    {{ form.processing ? 'Saving to WordPress…' : editing ? 'Save changes' : 'Add to schedule' }}
                 </button>
+                <!-- The form is a native dialog, above the page's overlay, so the wait is said here. -->
+                <p v-if="form.processing || trashing" class="basis-full text-right text-xs text-gray-500">
+                    Talking to the film's WordPress website. This can take 5–20 seconds; please keep this window open.
+                </p>
             </template>
         </Modal>
 

@@ -33,6 +33,53 @@ class FilmSchedulePlanner
         'host a show (ip)' => 'independent',
     ];
 
+    /**
+     * The film site's time zone for a show, by country then state. Every
+     * public session has one (the theme works the local time out from it), so
+     * a session that cannot be given one is only ever added as a draft. A
+     * state that spans two zones gets its main one; the plan shows it.
+     */
+    private const TIME_ZONES = [
+        'AU' => [
+            'NSW' => 'Australia/Sydney', 'ACT' => 'Australia/Sydney', 'VIC' => 'Australia/Sydney',
+            'QLD' => 'Australia/Brisbane', 'SA' => 'Australia/Adelaide', 'TAS' => 'Australia/Hobart',
+            'WA' => 'Australia/Perth', 'NT' => 'Australia/Darwin',
+        ],
+        'NZ' => ['*' => 'Pacific/Auckland'],
+        'UK' => ['*' => 'Europe/London'],
+        'IE' => ['*' => 'Europe/Dublin'],
+        'US' => [
+            'CA' => 'America/Los_Angeles', 'WA' => 'America/Los_Angeles', 'OR' => 'America/Los_Angeles', 'NV' => 'America/Los_Angeles',
+            'CO' => 'America/Denver', 'MT' => 'America/Denver', 'WY' => 'America/Denver', 'UT' => 'America/Denver',
+            'NM' => 'America/Denver', 'ID' => 'America/Denver', 'AZ' => 'America/Dawson_Creek',
+            'TX' => 'America/Chicago', 'OK' => 'America/Chicago', 'KS' => 'America/Chicago', 'NE' => 'America/Chicago',
+            'SD' => 'America/Chicago', 'ND' => 'America/Chicago', 'MN' => 'America/Chicago', 'IA' => 'America/Chicago',
+            'MO' => 'America/Chicago', 'AR' => 'America/Chicago', 'LA' => 'America/Chicago', 'MS' => 'America/Chicago',
+            'AL' => 'America/Chicago', 'WI' => 'America/Chicago', 'IL' => 'America/Chicago', 'TN' => 'America/Chicago',
+            'NY' => 'America/New_York', 'NJ' => 'America/New_York', 'PA' => 'America/New_York', 'MA' => 'America/New_York',
+            'CT' => 'America/New_York', 'RI' => 'America/New_York', 'VT' => 'America/New_York', 'NH' => 'America/New_York',
+            'ME' => 'America/New_York', 'DE' => 'America/New_York', 'MD' => 'America/New_York', 'DC' => 'America/New_York',
+            'VA' => 'America/New_York', 'WV' => 'America/New_York', 'NC' => 'America/New_York', 'SC' => 'America/New_York',
+            'GA' => 'America/New_York', 'FL' => 'America/New_York', 'OH' => 'America/New_York', 'MI' => 'America/New_York',
+            'IN' => 'America/New_York', 'KY' => 'America/New_York',
+            'AK' => 'America/Anchorage', 'HI' => 'Etc/GMT+10',
+        ],
+        'CA' => [
+            'BC' => 'America/Los_Angeles', 'AB' => 'America/Denver', 'MB' => 'America/Chicago',
+            'ON' => 'America/New_York', 'QC' => 'America/New_York',
+            'NS' => 'America/Glace_Bay', 'NB' => 'America/Glace_Bay', 'PE' => 'America/Glace_Bay', 'NL' => 'America/St_Johns',
+        ],
+    ];
+
+    private const COUNTRY_CODES = [
+        'AU' => 'AU', 'AUS' => 'AU', 'AUSTRALIA' => 'AU',
+        'NZ' => 'NZ', 'NEW ZEALAND' => 'NZ', 'AOTEAROA' => 'NZ',
+        'US' => 'US', 'USA' => 'US', 'UNITED STATES' => 'US', 'UNITED STATES OF AMERICA' => 'US', 'NORTH AMERICA' => 'US',
+        'CA' => 'CA', 'CANADA' => 'CA',
+        'UK' => 'UK', 'GB' => 'UK', 'UNITED KINGDOM' => 'UK', 'ENGLAND' => 'UK', 'SCOTLAND' => 'UK', 'WALES' => 'UK',
+        'IE' => 'IE', 'IRELAND' => 'IE',
+    ];
+
     public function __construct(
         private readonly FilmSites $sites,
         private readonly FilmSiteComparisonService $comparison,
@@ -263,9 +310,10 @@ class FilmSchedulePlanner
 
         foreach ($locations as $location) {
             $session = $this->proposal($location, $check, $terms);
-            // The site's map breaks on a public session with no kind, so one
-            // without a kind is only ever added as a draft.
-            $session['published'] = $publish && filled($session['kind']);
+            // The site breaks on a public session with no kind (the map) or no
+            // time zone (the local time), so one missing either is only ever
+            // added as a draft.
+            $session['published'] = $publish && filled($session['kind']) && filled($session['time_zone']);
 
             try {
                 $saved = $schedule->create(WordPressScheduleService::toPost($session));
@@ -311,10 +359,23 @@ class FilmSchedulePlanner
             'date' => $tbc ? null : $day,
             'start' => $tbc ? null : $time,
             'kind' => self::CATEGORY_KIND[mb_strtolower(trim((string) $location->category))] ?? null,
+            'time_zone' => $this->timeZoneFor(
+                $state,
+                (string) ($location->country ?: ($this->regionFor($terms['region'] ?? [], $check->region, $location->country)['name'] ?? '')),
+            ),
             // No ticket link yet. The site's schedule page breaks on a public
             // session with no button, and every film site offers this one.
             'button' => 'coming-soon',
         ];
+    }
+
+    /** The film site's time zone for a state and country, or null when it cannot be told. */
+    private function timeZoneFor(string $state, string $country): ?string
+    {
+        $code = self::COUNTRY_CODES[strtoupper(trim($country))] ?? null;
+        $zones = $code ? self::TIME_ZONES[$code] : [];
+
+        return $zones[strtoupper(trim($state))] ?? $zones['*'] ?? null;
     }
 
     /**

@@ -108,7 +108,7 @@ async function addToSchedule() {
         icon: 'question',
         title: `Add ${count} session${count === 1 ? '' : 's'} to ${plan.value.site_label}?`,
         html: publish.value
-            ? 'They go <b>live on the public schedule</b> straight away (any without a show type stay as drafts).'
+            ? 'They go <b>live on the public schedule</b> straight away (any without a show type or time zone stay as drafts).'
             : 'They are added as <b>drafts</b>, so nothing shows publicly until you publish them in the list below.',
         showCancelButton: true,
         confirmButtonText: 'Add them',
@@ -202,7 +202,7 @@ onMounted(loadPlan);
                                         <th class="px-3 py-2">Session to add</th>
                                         <th class="px-3 py-2">When</th>
                                         <th class="px-3 py-2">Region / area</th>
-                                        <th class="px-3 py-2">Show type</th>
+                                        <th class="px-3 py-2">Show type / time zone</th>
                                     </tr>
                                 </thead>
                                 <tbody class="divide-y divide-gray-100">
@@ -223,7 +223,9 @@ onMounted(loadPlan);
                                         </td>
                                         <td class="px-3 py-2">
                                             <span v-if="m.session.kind" class="text-gray-700">{{ KIND_LABEL[m.session.kind] }}</span>
-                                            <span v-else class="text-xs font-semibold text-amber-700">None — added as a draft</span>
+                                            <span v-else class="text-xs font-semibold text-amber-700">No show type — added as a draft</span>
+                                            <span v-if="m.session.time_zone" class="block text-xs text-gray-500">{{ m.session.time_zone.replace(/_/g, ' ') }}</span>
+                                            <span v-else class="block text-xs font-semibold text-amber-700" title="Give the location a state (and country) on the master sheet, or set the time zone on the website after adding.">No time zone — added as a draft</span>
                                         </td>
                                     </tr>
                                 </tbody>
